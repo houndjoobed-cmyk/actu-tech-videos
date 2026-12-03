@@ -4,5 +4,5 @@ compatibility_date = "2025-01-01"
 
 [vars]
 # Remplace par ton dépôt GitHub (ex: "mon-compte/actu-tech-videos")
-GITHUB_REPO = "TON_COMPTE_GITHUB/TON_DEPOT"
+GITHUB_REPO = "houndjoobed-cmyk/actu-tech-videos"
 GITHUB_BRANCH = "main"
