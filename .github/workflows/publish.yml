@@ -1,0 +1,105 @@
+name: Publish or Reject Approved Video
+
+on:
+  repository_dispatch:
+    types: [publish_video, reject_video]
+  workflow_dispatch:
+    inputs:
+      action:
+        description: "Action à exécuter"
+        required: true
+        default: "publish_video"
+        type: choice
+        options:
+          - publish_video
+          - reject_video
+      video_id:
+        description: "ID de la vidéo"
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  handle_decision:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Resolve action & video ID
+        id: ctx
+        run: |
+          if [ "${{ github.event_name }}" = "repository_dispatch" ]; then
+            echo "action=${{ github.event.action }}" >> "$GITHUB_OUTPUT"
+            echo "video_id=${{ github.event.client_payload.video_id }}" >> "$GITHUB_OUTPUT"
+          else
+            echo "action=${{ inputs.action }}" >> "$GITHUB_OUTPUT"
+            echo "video_id=${{ inputs.video_id }}" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: "pip"
+          cache-dependency-path: "requirements-cloud.txt"
+
+      - name: Install Python dependencies
+        run: pip install -r requirements-cloud.txt
+
+      - name: Reject video and delete release
+        if: ${{ steps.ctx.outputs.action == 'reject_video' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          VIDEO_ID: ${{ steps.ctx.outputs.video_id }}
+        run: |
+          python -m automation.cli reject --video-id "$VIDEO_ID"
+          gh release delete "video-${VIDEO_ID}" --yes --cleanup-tag || true
+
+      - name: Download release assets and publish to 4 networks
+        if: ${{ steps.ctx.outputs.action == 'publish_video' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          YOUTUBE_CLIENT_ID: ${{ secrets.YOUTUBE_CLIENT_ID }}
+          YOUTUBE_CLIENT_SECRET: ${{ secrets.YOUTUBE_CLIENT_SECRET }}
+          YOUTUBE_REFRESH_TOKEN: ${{ secrets.YOUTUBE_REFRESH_TOKEN }}
+          YOUTUBE_PRIVACY: ${{ secrets.YOUTUBE_PRIVACY || 'public' }}
+          META_PAGE_ID: ${{ secrets.META_PAGE_ID }}
+          META_IG_USER_ID: ${{ secrets.META_IG_USER_ID }}
+          META_PAGE_ACCESS_TOKEN: ${{ secrets.META_PAGE_ACCESS_TOKEN }}
+          TIKTOK_ACCESS_TOKEN: ${{ secrets.TIKTOK_ACCESS_TOKEN }}
+          TIKTOK_CLIENT_KEY: ${{ secrets.TIKTOK_CLIENT_KEY }}
+          TIKTOK_CLIENT_SECRET: ${{ secrets.TIKTOK_CLIENT_SECRET }}
+          TIKTOK_REFRESH_TOKEN: ${{ secrets.TIKTOK_REFRESH_TOKEN }}
+          TIKTOK_PUBLISH_MODE: ${{ secrets.TIKTOK_PUBLISH_MODE || 'inbox' }}
+          VIDEO_ID: ${{ steps.ctx.outputs.video_id }}
+        run: |
+          mkdir -p output
+          gh release download "video-${VIDEO_ID}" -p "video.mp4" -p "storyboard.json" -D output --clobber
+          PUBLIC_URL="https://github.com/${{ github.repository }}/releases/download/video-${VIDEO_ID}/video.mp4"
+          python -m automation.cli publish \
+            --storyboard output/storyboard.json \
+            --video output/video.mp4 \
+            --public-url "$PUBLIC_URL"
+
+      - name: Commit updated history
+        env:
+          ACTION: ${{ steps.ctx.outputs.action }}
+          VIDEO_ID: ${{ steps.ctx.outputs.video_id }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add data/history.json
+          if ! git diff --cached --quiet; then
+            git commit -m "chore: ${ACTION} for ${VIDEO_ID} [skip ci]"
+            git pull --rebase origin "${{ github.ref_name }}" || true
+            git push
+          fi

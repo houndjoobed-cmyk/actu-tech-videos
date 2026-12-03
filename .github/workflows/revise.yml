@@ -1,0 +1,121 @@
+name: Revise Video from Telegram Feedback
+
+on:
+  repository_dispatch:
+    types: [revise_video]
+  workflow_dispatch:
+    inputs:
+      video_id:
+        description: "ID de la vidéo à modifier"
+        required: true
+        type: string
+      feedback_text:
+        description: "Modifications demandées (texte)"
+        required: false
+        default: ""
+        type: string
+      voice_file_id:
+        description: "Telegram file_id de la note vocale (optionnel)"
+        required: false
+        default: ""
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  revise:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: "pip"
+          cache-dependency-path: "requirements-cloud.txt"
+
+      - name: Install FFmpeg
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg bzip2 curl
+
+      - name: Install Python dependencies
+        run: pip install -r requirements-cloud.txt
+
+      - name: Cache Piper French TTS model & Montserrat font
+        uses: actions/cache@v4
+        with:
+          path: |
+            tts/vits-piper-fr_FR-siwis-medium
+            fonts/Montserrat[wght].ttf
+          key: video-assets-v1
+
+      - name: Download Piper model and Montserrat font if missing
+        run: |
+          mkdir -p tts fonts
+          if [ ! -f "tts/vits-piper-fr_FR-siwis-medium/fr_FR-siwis-medium.onnx" ]; then
+            curl -sSL -o /tmp/piper-fr.tar.bz2 "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-piper-fr_FR-siwis-medium.tar.bz2"
+            tar xjf /tmp/piper-fr.tar.bz2 -C tts
+            rm -f /tmp/piper-fr.tar.bz2
+          fi
+          if [ ! -f "fonts/Montserrat[wght].ttf" ]; then
+            curl -sSL -o "fonts/Montserrat[wght].ttf" "https://github.com/google/fonts/raw/main/ofl/montserrat/Montserrat%5Bwght%5D.ttf"
+          fi
+
+      - name: Download current storyboard from GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VIDEO_ID: ${{ github.event.client_payload.video_id || inputs.video_id }}
+        run: |
+          mkdir -p output
+          gh release download "video-${VIDEO_ID}" -p "storyboard.json" -D output --clobber
+
+      - name: Apply Telegram feedback & re-render MP4
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GEMINI_MODEL: ${{ secrets.GEMINI_MODEL || 'gemini-2.5-flash' }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          FEEDBACK_TEXT: ${{ github.event.client_payload.feedback_text || inputs.feedback_text }}
+          VOICE_FILE_ID: ${{ github.event.client_payload.voice_file_id || inputs.voice_file_id }}
+        run: |
+          python -m automation.cli revise \
+            --storyboard output/storyboard.json \
+            --video output/video.mp4 \
+            --feedback-text "$FEEDBACK_TEXT" \
+            --voice-file-id "$VOICE_FILE_ID"
+
+      - name: Update GitHub Release assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VIDEO_ID: ${{ github.event.client_payload.video_id || inputs.video_id }}
+        run: |
+          gh release upload "video-${VIDEO_ID}" \
+            output/video.mp4 \
+            output/storyboard.json \
+            output/preview_sheet.png \
+            --clobber
+
+      - name: Commit updated history
+        env:
+          VIDEO_ID: ${{ github.event.client_payload.video_id || inputs.video_id }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add data/history.json
+          if ! git diff --cached --quiet; then
+            git commit -m "chore: revise video ${VIDEO_ID} [skip ci]"
+            git pull --rebase origin "${{ github.ref_name }}" || true
+            git push
+          fi
+
+      - name: Send revised video to Telegram
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: python -m automation.cli notify

@@ -1,0 +1,487 @@
+"""Gemini-powered topic research, storyboard generation, and Telegram feedback revision."""
+
+from __future__ import annotations
+
+import datetime as dt
+import json
+import os
+import pathlib
+import re
+from typing import Any, Literal
+
+from google import genai
+from google.genai import types
+from pydantic import ValidationError
+
+from automation.schema import VideoStoryboard, build_outro_scene
+
+DEFAULT_MODEL = os.environ.get("GEMINI_MODEL", "gemini-2.5-flash")
+
+PHONETIC_GUIDE = """
+RÈGLES OBLIGATOIRES POUR LA SYNTHÈSE VOCALE FRANÇAISE (`tts` vs `display`) :
+Le moteur Piper TTS français lit littéralement : il prononce mal l'anglais et certains chiffres.
+Chaque scène DOIT contenir :
+- `display` : texte français propre, orthographe exacte, chiffres et acronymes normaux (affiché en sous-titres).
+- `tts` : texte phonétisé en français naturel pour être LU à voix haute sans accent robotique.
+Exemples obligatoires :
+- Google -> Gougle | GitHub -> Guitte-Heub | Vercel -> Vèrcèle | OpenAI -> Opène É aïe
+- Anthropic -> Antropike | Claude -> Clôde | ChatGPT -> Tchatte Jé Pé Té | GPT-5 -> Jé Pé Té cinq
+- API -> A Pé I | IA -> I A | SaaS -> Sasse | Cloud -> Claoude | Docker -> Dokère
+- CI/CD -> Cé I Cé Dé | RAG -> Rague | WAF -> Oua-fe | DDoS -> Dé Dosse | Zero Trust -> Zéro Treuste
+- tokens -> tokènes | benchmarks -> bèntchemarks | prompt -> pronpte | framework -> fréme-oueurke
+- phishing -> fichingue | ransomware -> ranne-somme-ouère | endpoint -> ènde-poïnte
+- 68,9 % -> soixante-huit virgule neuf pour cent | 15 $ -> quinze dollars | ×3 -> fois trois
+- 2026 -> deux mille vingt-six | 100 ms -> cent millisecondes
+Écrire TOUS les nombres en toutes lettres dans `tts`. Pas d'anglicismes bruts dans `tts`.
+"""
+
+SCENE_CATALOG_GUIDE = """
+CATALOGUE STRICT DES 10 TYPES DE SCÈNES (`type` + structure exacte de `data`) :
+Longueur cible totale : 10 à 12 scènes, ~150 à 205 mots au total dans `display` (durée finale 55 à 78 secondes).
+Chaque titre (`title_lines`) contient 1 à 2 lignes max, courtes (<= 16 caractères par ligne), sous forme [[texte, "ink"|"red"|"white"], ...].
+`kicker` est un court sur-titre en MAJUSCULES (<= 28 caractères).
+
+1. `hook` (TOUJOURS en scène s01 — accroche forte dans les 3 premières secondes)
+   data: {
+     "mascot_expr": "wink" | "happy" | "smug" | "worry",
+     "mascot_label": "IA" (ou "4", "!", "CYB" — max 3 caractères),
+     "badge_text": "NOUVEAU !" (ou "ALERTE !", "ESSENTIEL", max 16 car.),
+     "icon": "star" | "ai" | "shield" | "rocket" | "code" | "api" | "chart" | "flask" | "phone"
+   }
+
+2. `cards4` (3 ou 4 cartes empilées avec icône)
+   data: {
+     "items": [
+       {"title": "TITRE COURT", "subtitle": "Explication en 5-7 mots", "icon": "code|api|ai|chart|shield|flask|star|rocket|phone", "color": "yellow|green|peach|blue|white"}
+     ]
+   }
+
+3. `levels` (2 à 4 barres horizontales progressives)
+   data: {
+     "items": [
+       {"label": "ÉTAPE 1", "sub": "Courte note", "fraction": 0.30, "color": "green|yellow|orange|red|blue"}
+     ],
+     "stamp_text": "Optionnel ex: ULTRA RAPIDE"
+   }
+
+4. `checklist` (1 grande carte contenant 3 lignes cochées en vert)
+   data: {
+     "card_title": "CE QU'IL FAIT" (optionnel),
+     "rows": ["Point clé numéro un", "Point clé numéro deux", "Point clé numéro trois"]
+   }
+
+5. `big_stat` (1 chiffre géant animé + jauge + badge)
+   data: {
+     "stat_value": 95,
+     "stat_prefix": "−",
+     "stat_suffix": " %",
+     "card_label": "DE TEMPS GAGNÉ",
+     "gauge_fraction": 0.95,
+     "badge_text": "RECORD",
+     "footer_text": "Précision courte sous la carte"
+   }
+
+6. `ranking_bars` (comparatif 2 ou 3 barres horizontales sur 100)
+   data: {
+     "rows": [
+       {"label": "MODÈLE A", "value": 84.2, "unit": " %", "highlight": true},
+       {"label": "MODÈLE B", "value": 71.8, "unit": " %", "highlight": false}
+     ],
+     "badge_text": "N°1"
+   }
+
+7. `versus` (2 cartes face à face avec pastille VS)
+   data: {
+     "left_title": "OPTION A",
+     "left_value": "84,2",
+     "left_unit": "%",
+     "right_title": "OPTION B",
+     "right_value": "71,8",
+     "right_unit": "%",
+     "footer_text": "Comparaison sur un critère clair"
+   }
+
+8. `limitation` (OBLIGATOIRE au moins 1 fois pour la crédibilité : nuance, risque, limite ou piège)
+   data: {
+     "card_title": "CE QU'IL FAUT SAVOIR",
+     "good_label": "Avantage / Cas idéal",
+     "good_value": "Rapide",
+     "bad_label": "Limite / Risque",
+     "bad_value": "À vérifier",
+     "badge_text": "ATTENTION",
+     "mascot_label": "!"
+   }
+
+9. `callout` (conseil pratique avec grande bulle verte + mascotte)
+   data: {
+     "line1": "Premier conseil court",
+     "line2": "Deuxième conseil court",
+     "mascot_expr": "wink" | "happy" | "smug",
+     "mascot_label": "IA"
+   }
+
+10. `outro` (TOUJOURS en dernière scène — écran rouge de fin de marque)
+   data: {
+     "line1": "ACTU TECH",
+     "line2": "IA & CYBERSÉCURITÉ",
+     "tagline": "Veille IA, Cyber & Concepts Tech",
+     "cta": "S'ABONNER",
+     "mascot_label": "IA"
+   }
+"""
+
+
+def _get_client() -> genai.Client:
+    api_key = os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_API_KEY")
+    if not api_key:
+        raise RuntimeError("Variable d'environnement GEMINI_API_KEY manquante.")
+    return genai.Client(api_key=api_key)
+
+
+def _extract_json(raw_text: str) -> dict[str, Any]:
+    text = raw_text.strip()
+    if text.startswith("```"):
+        text = re.sub(r"^```(?:json)?\s*", "", text)
+        text = re.sub(r"\s*```$", "", text)
+    start = text.find("{")
+    end = text.rfind("}")
+    if start != -1 and end != -1 and end > start:
+        text = text[start : end + 1]
+    return json.loads(text)
+
+
+def _recent_topics_summary(history: dict[str, Any], limit: int = 40) -> list[str]:
+    videos = history.get("videos", [])[-limit:]
+    out: list[str] = []
+    for v in videos:
+        t = str(v.get("topic", "")).strip()
+        title = str(v.get("title", "")).strip()
+        if t:
+            out.append(f"- {t}" + (f" ({title})" if title else ""))
+    return out
+
+
+def _research_latest_news(
+    client: genai.Client,
+    recent_topics: list[str],
+    topic_override: str | None = None,
+) -> tuple[str, list[str]]:
+    """Step 1: Search live web with Gemini Google Search grounding for a verified tech/AI/cyber news item."""
+    today = dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%d")
+    excluded = "\n".join(recent_topics) if recent_topics else "Aucun sujet précédent."
+
+    if topic_override:
+        query_prompt = (
+            f"Date du jour : {today}. Recherche des informations précises, vérifiées et récentes "
+            f"sur ce sujet tech/IA/cybersécurité : « {topic_override} ».\n"
+            "Fournis un dossier factuel en français avec :\n"
+            "1. Un titre clair du sujet.\n"
+            "2. Les faits et chiffres exacts vérifiés (versions, benchmarks, prix, dates, impact concret).\n"
+            "3. Au moins une limite, nuance ou précaution réelle.\n"
+            "4. Comment les développeurs ou utilisateurs peuvent le tester ou s'en protéger.\n"
+            "5. Les URLs des sources consultées."
+        )
+    else:
+        query_prompt = (
+            f"Date du jour : {today}. Utilise Google Search pour trouver UNE actualité tech majeure et très récente "
+            "(des 7 derniers jours) dans l'un de ces domaines : Intelligence Artificielle (nouveau modèle, outil IA, "
+            "prouesse technique), Cybersécurité (faille critique, attaque marquante, outil/défense), ou Développement/Cloud.\n\n"
+            f"INTERDIT de choisir un sujet déjà traité ci-dessous :\n{excluded}\n\n"
+            "Fournis un dossier factuel structuré en français avec :\n"
+            "1. Sujet précis et angle accrocheur.\n"
+            "2. 4 à 6 faits/chiffres vérifiés (n'invente aucun chiffre).\n"
+            "3. Au moins 1 limite, risque ou nuance vérifiée.\n"
+            "4. Application concrète ou accès.\n"
+            "5. Les URLs des sources."
+        )
+
+    sources: list[str] = []
+    try:
+        resp = client.models.generate_content(
+            model=DEFAULT_MODEL,
+            contents=query_prompt,
+            config=types.GenerateContentConfig(
+                tools=[types.Tool(google_search=types.GoogleSearch())],
+                temperature=0.2,
+            ),
+        )
+        brief = resp.text or ""
+        for cand in getattr(resp, "candidates", []) or []:
+            gm = getattr(cand, "grounding_metadata", None)
+            if gm and getattr(gm, "grounding_chunks", None):
+                for ch in gm.grounding_chunks:
+                    web = getattr(ch, "web", None)
+                    if web and getattr(web, "uri", None):
+                        sources.append(str(web.uri))
+        if brief.strip():
+            return brief, list(dict.fromkeys(sources))[:5]
+    except Exception as exc:
+        print(f"[storyboard_gen] Google Search fallback triggered: {exc}")
+
+    # Fallback without search tool if search grounding is unavailable on the key
+    resp = client.models.generate_content(
+        model=DEFAULT_MODEL,
+        contents=query_prompt.replace("Utilise Google Search pour trouver", "Propose"),
+        config=types.GenerateContentConfig(temperature=0.3),
+    )
+    return (resp.text or f"Actualité technique sur : {topic_override or 'les agents IA'}."), []
+
+
+def pick_topic(
+    mode: Literal["news", "concept"],
+    topics_cfg: dict[str, Any],
+    history: dict[str, Any],
+    topic_override: str | None = None,
+) -> tuple[str, str | None]:
+    """Select the next topic without repeating anything in history."""
+    if topic_override:
+        return topic_override.strip(), None
+
+    used_ids = {str(v.get("topic_id", "")) for v in history.get("videos", [])}
+    used_topics_lower = {str(v.get("topic", "")).strip().lower() for v in history.get("videos", [])}
+
+    for item in topics_cfg.get("priority_queue", []):
+        if isinstance(item, str):
+            item_topic = item.strip()
+            item_id = f"pq:{item_topic.lower()[:60]}"
+            if item_topic and item_id not in used_ids and item_topic.lower() not in used_topics_lower:
+                return item_topic, item_id
+        elif isinstance(item, dict):
+            item_mode = item.get("mode")
+            item_topic = str(item.get("topic", "")).strip()
+            item_id = str(item.get("id", "")).strip() or (f"pq:{item_topic.lower()[:60]}" if item_topic else "")
+            if item_mode and item_mode != mode:
+                continue
+            if item_topic and item_topic.lower() not in used_topics_lower and item_id not in used_ids:
+                return item_topic, item_id
+
+    if mode == "concept":
+        for item in topics_cfg.get("concept_bank", []):
+            item_id = str(item.get("id", ""))
+            item_topic = str(item.get("topic", "")).strip()
+            if item_id not in used_ids and item_topic.lower() not in used_topics_lower:
+                return item_topic, item_id
+
+    return "", None
+
+
+def _generate_json_with_retry(
+    client: genai.Client,
+    prompt: str,
+    video_id: str,
+    mode: Literal["news", "concept"],
+    topic_hint: str,
+    brand: dict[str, Any],
+    enforce_brand_outro: bool = True,
+) -> VideoStoryboard:
+    now_iso = dt.datetime.now(dt.timezone.utc).isoformat()
+    last_error = ""
+    current_prompt = prompt
+
+    for attempt in range(2):
+        resp = client.models.generate_content(
+            model=DEFAULT_MODEL,
+            contents=current_prompt,
+            config=types.GenerateContentConfig(
+                response_mime_type="application/json",
+                temperature=0.35 if attempt == 0 else 0.15,
+            ),
+        )
+        raw = resp.text or "{}"
+        try:
+            payload = _extract_json(raw)
+            payload.setdefault("video_id", video_id)
+            payload.setdefault("mode", mode)
+            payload.setdefault("topic", topic_hint or payload.get("social", {}).get("title", "Tech"))
+            payload.setdefault("version", 1)
+            payload.setdefault("created_at", now_iso)
+            sb = VideoStoryboard.model_validate(payload)
+            if enforce_brand_outro:
+                sb.scenes[-1] = build_outro_scene(sb.scenes[-1].id, brand)
+            return sb
+        except (json.JSONDecodeError, ValidationError, ValueError) as exc:
+            last_error = str(exc)
+            current_prompt = (
+                f"{prompt}\n\nCORRECTION REQUISE : ta réponse JSON précédente était invalide :\n{last_error}\n"
+                f"Réponds UNIQUEMENT avec un objet JSON valide respectant strictement le schéma."
+            )
+
+    raise RuntimeError(f"Échec génération storyboard valide après 2 tentatives : {last_error}")
+
+
+def generate_storyboard(
+    mode: Literal["news", "concept"],
+    brand: dict[str, Any],
+    topics_cfg: dict[str, Any],
+    history: dict[str, Any],
+    topic_override: str | None = None,
+) -> tuple[VideoStoryboard, str | None]:
+    """Generate a complete, validated storyboard for either 'news' or 'concept' mode."""
+    client = _get_client()
+    now = dt.datetime.now(dt.timezone.utc)
+    video_id = now.strftime("%Y%m%d-%H%M%S") + f"-{mode[:3]}"
+
+    selected_topic, topic_id = pick_topic(mode, topics_cfg, history, topic_override)
+    recent = _recent_topics_summary(history)
+
+    sources: list[str] = []
+    if mode == "news":
+        brief, sources = _research_latest_news(client, recent, selected_topic or None)
+        context_block = (
+            f"MODE : VEILLE ACTUALITÉ TECH / IA / CYBERSÉCURITÉ\n"
+            f"Dossier factuel vérifié :\n{brief}\n\n"
+            "N'invente aucun chiffre qui ne figure pas dans le dossier ci-dessus."
+        )
+        topic_label = selected_topic or "Actualité IA & Tech du jour"
+    else:
+        if not selected_topic:
+            excluded = "\n".join(recent)
+            selected_topic = (
+                "Un concept technique fondamental (IA, Cybersécurité, Cloud, DevOps ou Architecture Web) "
+                f"non encore traité dans cette liste :\n{excluded}"
+            )
+        context_block = (
+            f"MODE : EXPLICATION D'UN CONCEPT CLÉ INFORMATIQUE / IA / CYBER\n"
+            f"Sujet à expliquer clairement à un public francophone curieux de tech : « {selected_topic} ».\n"
+            "Donne une définition limpide, des cas d'usage concrets, le fonctionnement étape par étape, "
+            "une limite ou erreur fréquente, et un conseil pratique."
+        )
+        topic_label = selected_topic
+
+    prompt = f"""Tu es le scénariste et directeur artistique de la chaîne « {brand['brand_name']} ».
+Crée un storyboard JSON complet pour une vidéo verticale courte (TikTok / Reels / YouTube Shorts) en français.
+
+{context_block}
+
+{PHONETIC_GUIDE}
+
+{SCENE_CATALOG_GUIDE}
+
+FORMAT JSON EXACT ATTENDU :
+{{
+  "video_id": "{video_id}",
+  "mode": "{mode}",
+  "topic": "Sujet court en 4 à 10 mots",
+  "version": 1,
+  "created_at": "{now.isoformat()}",
+  "social": {{
+    "title": "Titre accrocheur <= 80 caractères (inclure #Shorts à la fin)",
+    "caption": "Description engageante en français (2-3 phrases + question pour commentaires)",
+    "hashtags": ["#IA", "#Tech", "#Cybersecurite", "#ActuTech", "#Informatique"],
+    "sources": {json.dumps(sources, ensure_ascii=False)}
+  }},
+  "scenes": [
+    {{
+      "id": "s01",
+      "type": "hook",
+      "tts": "...",
+      "display": "...",
+      "kicker": "...",
+      "title_lines": [[["MOT 1", "ink"]], [["FORT", "red"]]],
+      "data": {{ ... }}
+    }}
+  ]
+}}
+
+RÈGLES DE QUALITÉ FINALES :
+- s01 DOIT être de type "hook".
+- Au moins 1 scène DOIT être de type "limitation" (pour garder un ton honnête et crédible).
+- La DERNIÈRE scène DOIT être de type "outro".
+- Varie les types visuels (cards4, levels, checklist, big_stat / versus / ranking_bars, callout) pour garder le rythme dynamique.
+- Aucun texte tronqué : garde les titres et labels de cartes courts et percutants.
+"""
+
+    sb = _generate_json_with_retry(
+        client=client,
+        prompt=prompt,
+        video_id=video_id,
+        mode=mode,
+        topic_hint=topic_label[:200],
+        brand=brand,
+        enforce_brand_outro=True,
+    )
+    if sources and not sb.social.sources:
+        sb.social.sources = sources
+    return sb, topic_id
+
+
+def transcribe_telegram_voice(audio_path: pathlib.Path) -> str:
+    """Transcribe a French Telegram voice note (.ogg/.oga) using Gemini multimodal."""
+    client = _get_client()
+    audio_bytes = audio_path.read_bytes()
+    ext = audio_path.suffix.lower()
+    mime = "audio/ogg" if ext in (".ogg", ".oga") else "audio/mpeg"
+
+    resp = client.models.generate_content(
+        model=DEFAULT_MODEL,
+        contents=[
+            types.Part.from_bytes(data=audio_bytes, mime_type=mime),
+            (
+                "Transcris fidèlement cette note vocale en français. Il s'agit d'instructions de montage "
+                "ou de correction sur une vidéo tech/IA/cybersécurité. Retourne uniquement la transcription brute, sans commentaire."
+            ),
+        ],
+        config=types.GenerateContentConfig(temperature=0.0),
+    )
+    transcript = (resp.text or "").strip()
+    if not transcript:
+        raise RuntimeError("Impossible de transcrire la note vocale Telegram.")
+    return transcript
+
+
+def revise_storyboard(
+    storyboard: VideoStoryboard,
+    feedback_text: str,
+    brand: dict[str, Any],
+    voice_audio_path: pathlib.Path | None = None,
+) -> tuple[VideoStoryboard, str]:
+    """Apply user text or voice feedback from Telegram to an existing storyboard."""
+    client = _get_client()
+
+    effective_feedback = (feedback_text or "").strip()
+    if voice_audio_path and voice_audio_path.exists():
+        transcribed = transcribe_telegram_voice(voice_audio_path)
+        effective_feedback = (
+            f"{effective_feedback}\n[Note vocale] : {transcribed}".strip()
+            if effective_feedback
+            else transcribed
+        )
+
+    if not effective_feedback:
+        raise ValueError("Aucun retour texte ou vocal fourni pour modifier la vidéo.")
+
+    touches_outro = any(k in effective_feedback.lower() for k in ("outro", "fin", "abonner", "marque"))
+
+    prompt = f"""Tu es le monteur vidéo de « {brand['brand_name']} ».
+L'utilisateur a regardé la v{storyboard.version} de la vidéo sur Telegram et demande ces modifications précises :
+
+FEEDBACK UTILISATEUR :
+« {effective_feedback} »
+
+STORYBOARD ACTUEL (JSON) :
+{storyboard.model_dump_json(indent=2)}
+
+{PHONETIC_GUIDE}
+
+{SCENE_CATALOG_GUIDE}
+
+CONSIGNES :
+1. Applique EXACTEMENT les corrections demandées (raccourcir une scène, changer un titre, corriger une prononciation dans `tts`, modifier des chiffres, changer le ton, mettre à jour la légende/hashtags si demandé, etc.).
+2. Conserve les autres scènes intactes pour ne pas casser ce que l'utilisateur a déjà validé.
+3. Garde la dernière scène de type `outro` et un total de 6 à 14 scènes numérotées séquentiellement (`s01`, `s02`, ...).
+4. Passe `version` à {storyboard.version + 1}.
+5. Retourne UNIQUEMENT le JSON complet mis à jour.
+"""
+
+    updated = _generate_json_with_retry(
+        client=client,
+        prompt=prompt,
+        video_id=storyboard.video_id,
+        mode=storyboard.mode,
+        topic_hint=storyboard.topic,
+        brand=brand,
+        enforce_brand_outro=not touches_outro,
+    )
+    updated.video_id = storyboard.video_id
+    updated.version = storyboard.version + 1
+    return updated, effective_feedback

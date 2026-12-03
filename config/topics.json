@@ -1,0 +1,130 @@
+{
+  "priority_queue": [],
+  "concept_bank": [
+    {
+      "id": "github-explain",
+      "topic": "À quoi sert GitHub et comment fonctionnent les dépôts, commits et Pull Requests",
+      "category": "Dev & Outils"
+    },
+    {
+      "id": "vercel-explain",
+      "topic": "À quoi sert Vercel et comment fonctionne le déploiement serverless instantané",
+      "category": "Cloud & Déploiement"
+    },
+    {
+      "id": "cicd-deployment",
+      "topic": "C'est quoi le déploiement continu (CI/CD) et comment ton code arrive en production",
+      "category": "Dev & Outils"
+    },
+    {
+      "id": "docker-containers",
+      "topic": "À quoi sert Docker et quelle est la différence entre un conteneur et une machine virtuelle",
+      "category": "Cloud & Infrastructure"
+    },
+    {
+      "id": "api-rest",
+      "topic": "C'est quoi une API REST et comment deux applications communiquent entre elles",
+      "category": "Architecture Web"
+    },
+    {
+      "id": "e2e-encryption",
+      "topic": "Comment fonctionne le chiffrement de bout en bout (WhatsApp, Signal, TLS)",
+      "category": "Cybersécurité"
+    },
+    {
+      "id": "zero-trust",
+      "topic": "C'est quoi l'architecture Zero Trust en cybersécurité et pourquoi les mots de passe ne suffisent plus",
+      "category": "Cybersécurité"
+    },
+    {
+      "id": "xss-sqli",
+      "topic": "Les failles XSS et injections SQL expliquées simplement : comment les hackers attaquent les sites web",
+      "category": "Cybersécurité"
+    },
+    {
+      "id": "mfa-passkeys",
+      "topic": "MFA et Passkeys (FIDO2) : pourquoi les clés d'accès remplacent les mots de passe",
+      "category": "Cybersécurité"
+    },
+    {
+      "id": "rag-ai",
+      "topic": "C'est quoi le RAG (Retrieval-Augmented Generation) pour connecter une IA à tes propres documents",
+      "category": "Intelligence Artificielle"
+    },
+    {
+      "id": "ai-agents",
+      "topic": "Quelle est la différence entre un chatbot IA classique et un agent IA autonome",
+      "category": "Intelligence Artificielle"
+    },
+    {
+      "id": "dns-https",
+      "topic": "Que se passe-t-il en 100 millisecondes entre le moment où tu tapes une URL et l'affichage du site (DNS + TLS/HTTPS)",
+      "category": "Réseaux & Web"
+    },
+    {
+      "id": "cloud-vs-serverless",
+      "topic": "Serveur VPS, Cloud managé ou Serverless : quelle architecture choisir pour un projet",
+      "category": "Cloud & Déploiement"
+    },
+    {
+      "id": "git-branches-pr",
+      "topic": "Comment fonctionnent les branches Git et les Pull Requests pour travailler en équipe sans casser la prod",
+      "category": "Dev & Outils"
+    },
+    {
+      "id": "jwt-oauth2",
+      "topic": "OAuth 2.0 et JWT : comment fonctionne le bouton « Se connecter avec Google » en toute sécurité",
+      "category": "Cybersécurité & Web"
+    },
+    {
+      "id": "webhooks-vs-polling",
+      "topic": "Webhooks vs Polling : comment les applications reçoivent des événements en temps réel",
+      "category": "Architecture Web"
+    },
+    {
+      "id": "mcp-protocol",
+      "topic": "C'est quoi le protocole MCP (Model Context Protocol) qui connecte les IA à tes outils",
+      "category": "Intelligence Artificielle"
+    },
+    {
+      "id": "tokens-context-window",
+      "topic": "C'est quoi un token et la fenêtre de contexte d'un LLM (et pourquoi ça coûte cher)",
+      "category": "Intelligence Artificielle"
+    },
+    {
+      "id": "ddos-waf",
+      "topic": "Comment fonctionne une attaque DDoS et comment Cloudflare ou un WAF la bloque",
+      "category": "Cybersécurité"
+    },
+    {
+      "id": "reverse-proxy-cdn",
+      "topic": "C'est quoi un Reverse Proxy et un CDN (Nginx, Cloudflare) pour accélérer et protéger un site",
+      "category": "Infrastructure Web"
+    },
+    {
+      "id": "phishing-deepfakes",
+      "topic": "Phishing par IA et clonage vocal : les nouvelles arnaques cyber et comment s'en protéger",
+      "category": "Cybersécurité"
+    },
+    {
+      "id": "ransomware-backups",
+      "topic": "Comment fonctionne un ransomware et pourquoi la règle de sauvegarde 3-2-1 sauve les entreprises",
+      "category": "Cybersécurité"
+    },
+    {
+      "id": "fine-tuning-vs-prompting",
+      "topic": "Prompt engineering, RAG ou Fine-tuning : quelle méthode choisir pour spécialiser une IA",
+      "category": "Intelligence Artificielle"
+    },
+    {
+      "id": "caching-redis",
+      "topic": "C'est quoi le cache (Redis, CDN) et comment il divise par 10 le temps de réponse d'une app",
+      "category": "Performance & Backend"
+    },
+    {
+      "id": "env-vars-secrets",
+      "topic": "Pourquoi ne jamais mettre ses clés API dans le code Git (et comment gérer les variables d'environnement)",
+      "category": "Sécurité Dev"
+    }
+  ]
+}

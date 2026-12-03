@@ -1,0 +1,23 @@
+{
+  "brand_name": "Actu Tech / IA & Cybersécurité",
+  "top_chip": "ACTU TECH • IA & CYBER",
+  "outro_line_1": "ACTU TECH",
+  "outro_line_2": "IA & CYBERSÉCURITÉ",
+  "outro_tagline": "Veille IA, Cyber & Concepts Tech",
+  "outro_cta": "S'ABONNER",
+  "outro_mascot_label": "IA",
+  "language": "fr",
+  "tts": {
+    "provider": "edge",
+    "edge_voice": "fr-FR-RemyMultilingualNeural",
+    "edge_rate": "+6%",
+    "edge_pitch": "+0Hz",
+    "fallback_provider": "piper"
+  },
+  "timezone": "Africa/Porto-Novo",
+  "schedule_utc_plus_1": {
+    "news": "11:00",
+    "concept": "17:30"
+  },
+  "target_duration_seconds": [55, 78]
+}

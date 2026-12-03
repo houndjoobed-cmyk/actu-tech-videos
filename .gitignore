@@ -1,0 +1,40 @@
+# Generated media & runtime artifacts
+audio/
+tts/
+output/
+fonts/
+*.mp4
+*.wav
+*.png
+*.jpg
+*.ogg
+
+# Environment & Python
+.env
+.env.*
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# Cloudflare Worker
+cloudflare-worker/node_modules/
+cloudflare-worker/.wrangler/
+cloudflare-worker/.dev.vars
+
+# Local unrelated projects, media & agent artifacts (keep public repo clean)
+.agents/
+Studio Montage/
+excellence-summit-2026/
+hodex-launch/
+hodex-launch-9x16/
+hyperframes-demo/
+sfx/
+audio_aistudio/
+audio_doc/
+audio_motion/
+scripts_doc/
+scripts_motion/
+hodex_subtitles_fr.srt
+SKILL.md
+*.skill
