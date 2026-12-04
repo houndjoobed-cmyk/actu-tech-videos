@@ -1,0 +1,341 @@
+version: 2.1
+
+parameters:
+  action:
+    type: enum
+    enum: ["none", "generate", "revise", "publish", "reject"]
+    default: "none"
+  mode:
+    type: enum
+    enum: ["news", "concept"]
+    default: "news"
+  topic:
+    type: string
+    default: ""
+  topic_b64:
+    type: string
+    default: ""
+  video_id:
+    type: string
+    default: ""
+  feedback_text:
+    type: string
+    default: ""
+  feedback_b64:
+    type: string
+    default: ""
+  voice_file_id:
+    type: string
+    default: ""
+
+commands:
+  setup_python:
+    steps:
+      - checkout
+      - restore_cache:
+          keys:
+            - v1-pip-{{ checksum "requirements-cloud.txt" }}
+            - v1-pip-
+      - run:
+          name: Install Python dependencies
+          command: |
+            python -m pip install --upgrade pip
+            pip install -r requirements-cloud.txt
+      - save_cache:
+          key: v1-pip-{{ checksum "requirements-cloud.txt" }}
+          paths:
+            - /home/circleci/.cache/pip
+            - /home/circleci/.local
+
+  setup_media_deps:
+    steps:
+      - run:
+          name: Install FFmpeg
+          command: |
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends ffmpeg bzip2 curl
+      - restore_cache:
+          keys:
+            - v1-video-assets-1
+      - run:
+          name: Download Piper French TTS model & Montserrat font if missing
+          command: |
+            mkdir -p tts fonts
+            if [ ! -f "tts/vits-piper-fr_FR-siwis-medium/fr_FR-siwis-medium.onnx" ]; then
+              curl -sSL -o /tmp/piper-fr.tar.bz2 "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-piper-fr_FR-siwis-medium.tar.bz2"
+              tar xjf /tmp/piper-fr.tar.bz2 -C tts
+              rm -f /tmp/piper-fr.tar.bz2
+            fi
+            if [ ! -f "fonts/Montserrat[wght].ttf" ]; then
+              curl -sSL -o "fonts/Montserrat[wght].ttf" "https://github.com/google/fonts/raw/main/ofl/montserrat/Montserrat%5Bwght%5D.ttf"
+            fi
+      - save_cache:
+          key: v1-video-assets-1
+          paths:
+            - tts/vits-piper-fr_FR-siwis-medium
+            - fonts/Montserrat[wght].ttf
+
+  notify_on_fail:
+    steps:
+      - run:
+          name: Notify Telegram on failure
+          when: on_fail
+          command: |
+            python - << 'PY'
+            import os
+            try:
+                from automation.telegram_bot import send_message
+                job = os.environ.get("CIRCLE_JOB", "unknown")
+                url = os.environ.get("CIRCLE_BUILD_URL", "")
+                msg = f"⚠️ Échec du job CircleCI ({job})."
+                if url:
+                    msg += f"\nLogs : {url}"
+                send_message(msg, parse_mode="")
+            except Exception as exc:
+                print("Telegram fail notification skipped:", exc)
+            PY
+
+jobs:
+  generate:
+    docker:
+      - image: cimg/python:3.11
+    resource_class: medium
+    steps:
+      - setup_python
+      - setup_media_deps
+      - run:
+          name: Generate storyboard, render MP4, upload release & notify Telegram
+          environment:
+            PARAM_MODE: << pipeline.parameters.mode >>
+            PARAM_TOPIC: << pipeline.parameters.topic >>
+            PARAM_TOPIC_B64: << pipeline.parameters.topic_b64 >>
+          command: |
+            python - << 'PY'
+            import base64, json, os, subprocess
+
+            mode = os.environ.get("PARAM_MODE") or "news"
+            topic_b64 = os.environ.get("PARAM_TOPIC_B64", "").strip()
+            topic = os.environ.get("PARAM_TOPIC", "").strip()
+            if topic_b64:
+                topic = base64.b64decode(topic_b64).decode("utf-8", errors="replace").strip()
+
+            subprocess.run(
+                ["python", "-m", "automation.cli", "generate", "--mode", mode, "--topic", topic],
+                check=True,
+            )
+
+            meta = json.load(open("output/meta.json", encoding="utf-8"))
+            title = str(meta.get("title", "")).replace("\n", " ").strip()
+            tag = meta["release_tag"]
+
+            if os.environ.get("GITHUB_PAT", "").strip():
+                subprocess.run(
+                    [
+                        "python", "-m", "automation.release_store", "upload",
+                        "--tag", tag,
+                        "--title", title or tag,
+                        "--notes", f"Vidéo générée automatiquement ({mode}) — en attente de validation Telegram.",
+                        "output/video.mp4",
+                        "output/storyboard.json",
+                        "output/preview_sheet.png",
+                    ],
+                    check=True,
+                )
+                subprocess.run(
+                    [
+                        "python", "-m", "automation.release_store", "sync-history",
+                        "--path", "data/history.json",
+                        "--message", f"chore: record generated video {meta['video_id']} [skip ci]",
+                    ],
+                    check=True,
+                )
+
+            subprocess.run(["python", "-m", "automation.cli", "notify"], check=True)
+            PY
+      - store_artifacts:
+          path: output
+      - notify_on_fail
+
+  revise:
+    docker:
+      - image: cimg/python:3.11
+    resource_class: medium
+    steps:
+      - setup_python
+      - setup_media_deps
+      - run:
+          name: Download storyboard, apply Telegram feedback, upload & notify
+          environment:
+            PARAM_VIDEO_ID: << pipeline.parameters.video_id >>
+            PARAM_FEEDBACK: << pipeline.parameters.feedback_text >>
+            PARAM_FEEDBACK_B64: << pipeline.parameters.feedback_b64 >>
+            PARAM_VOICE_ID: << pipeline.parameters.voice_file_id >>
+          command: |
+            python - << 'PY'
+            import base64, json, os, subprocess
+
+            vid = os.environ.get("PARAM_VIDEO_ID", "").strip()
+            tag = f"video-{vid}"
+            fb_b64 = os.environ.get("PARAM_FEEDBACK_B64", "").strip()
+            fb = os.environ.get("PARAM_FEEDBACK", "").strip()
+            if fb_b64:
+                fb = base64.b64decode(fb_b64).decode("utf-8", errors="replace").strip()
+            voice_id = os.environ.get("PARAM_VOICE_ID", "").strip()
+
+            subprocess.run(
+                [
+                    "python", "-m", "automation.release_store", "download",
+                    "--tag", tag,
+                    "--out", "output",
+                    "--files", "storyboard.json",
+                ],
+                check=True,
+            )
+
+            subprocess.run(
+                [
+                    "python", "-m", "automation.cli", "revise",
+                    "--storyboard", "output/storyboard.json",
+                    "--video", "output/video.mp4",
+                    "--feedback-text", fb,
+                    "--voice-file-id", voice_id,
+                ],
+                check=True,
+            )
+
+            meta = json.load(open("output/meta.json", encoding="utf-8"))
+            title = str(meta.get("title", "")).replace("\n", " ").strip()
+            subprocess.run(
+                [
+                    "python", "-m", "automation.release_store", "upload",
+                    "--tag", tag,
+                    "--title", title or tag,
+                    "output/video.mp4",
+                    "output/storyboard.json",
+                    "output/preview_sheet.png",
+                ],
+                check=True,
+            )
+            subprocess.run(
+                [
+                    "python", "-m", "automation.release_store", "sync-history",
+                    "--path", "data/history.json",
+                    "--message", f"chore: revise video {vid} [skip ci]",
+                ],
+                check=True,
+            )
+            subprocess.run(["python", "-m", "automation.cli", "notify"], check=True)
+            PY
+      - store_artifacts:
+          path: output
+      - notify_on_fail
+
+  publish:
+    docker:
+      - image: cimg/python:3.11
+    resource_class: medium
+    steps:
+      - setup_python
+      - run:
+          name: Download release assets and publish to 4 networks
+          environment:
+            PARAM_VIDEO_ID: << pipeline.parameters.video_id >>
+          command: |
+            python - << 'PY'
+            import os, subprocess
+
+            vid = os.environ.get("PARAM_VIDEO_ID", "").strip()
+            tag = f"video-{vid}"
+            repo = (
+                os.environ.get("GITHUB_REPO", "").strip()
+                or f"{os.environ['CIRCLE_PROJECT_USERNAME']}/{os.environ['CIRCLE_PROJECT_REPONAME']}"
+            )
+            public_url = f"https://github.com/{repo}/releases/download/{tag}/video.mp4"
+
+            subprocess.run(
+                [
+                    "python", "-m", "automation.release_store", "download",
+                    "--tag", tag,
+                    "--out", "output",
+                    "--files", "video.mp4", "storyboard.json",
+                ],
+                check=True,
+            )
+            subprocess.run(
+                [
+                    "python", "-m", "automation.cli", "publish",
+                    "--storyboard", "output/storyboard.json",
+                    "--video", "output/video.mp4",
+                    "--public-url", public_url,
+                ],
+                check=True,
+            )
+            subprocess.run(
+                [
+                    "python", "-m", "automation.release_store", "sync-history",
+                    "--path", "data/history.json",
+                    "--message", f"chore: publish_video for {vid} [skip ci]",
+                ],
+                check=True,
+            )
+            PY
+      - notify_on_fail
+
+  reject:
+    docker:
+      - image: cimg/python:3.11
+    resource_class: small
+    steps:
+      - setup_python
+      - run:
+          name: Reject video and delete GitHub Release
+          environment:
+            PARAM_VIDEO_ID: << pipeline.parameters.video_id >>
+          command: |
+            python - << 'PY'
+            import os, subprocess
+
+            vid = os.environ.get("PARAM_VIDEO_ID", "").strip()
+            tag = f"video-{vid}"
+
+            subprocess.run(["python", "-m", "automation.cli", "reject", "--video-id", vid], check=True)
+            if os.environ.get("GITHUB_PAT", "").strip():
+                subprocess.run(
+                    ["python", "-m", "automation.release_store", "delete", "--tag", tag],
+                    check=False,
+                )
+                subprocess.run(
+                    [
+                        "python", "-m", "automation.release_store", "sync-history",
+                        "--path", "data/history.json",
+                        "--message", f"chore: reject_video for {vid} [skip ci]",
+                    ],
+                    check=True,
+                )
+            PY
+      - notify_on_fail
+
+workflows:
+  generate_video:
+    when:
+      equal: [generate, << pipeline.parameters.action >>]
+    jobs:
+      - generate
+
+  revise_video:
+    when:
+      equal: [revise, << pipeline.parameters.action >>]
+    jobs:
+      - revise
+
+  publish_video:
+    when:
+      equal: [publish, << pipeline.parameters.action >>]
+    jobs:
+      - publish
+
+  reject_video:
+    when:
+      equal: [reject, << pipeline.parameters.action >>]
+    jobs:
+      - reject

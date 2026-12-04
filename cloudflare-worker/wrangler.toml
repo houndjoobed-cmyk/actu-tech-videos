@@ -8,5 +8,5 @@ crons = ["0 10 * * *", "30 16 * * *"]
 [vars]
 GITHUB_REPO = "houndjoobed-cmyk/actu-tech-videos"
 GITHUB_BRANCH = "main"
-# URL publique du Space Hugging Face (ex: "https://monpseudo-actu-tech-videos.hf.space")
+CIRCLECI_PROJECT_SLUG = "gh/houndjoobed-cmyk/actu-tech-videos"
 RUNNER_URL = ""

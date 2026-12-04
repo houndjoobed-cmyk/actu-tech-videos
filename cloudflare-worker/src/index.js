@@ -59,6 +59,24 @@ function escapeHtml(text) {
     .replace(/>/g, "&gt;");
 }
 
+function utf8ToBase64(text) {
+  const value = String(text || "");
+  if (!value) return "";
+  const bytes = new TextEncoder().encode(value);
+  let binary = "";
+  for (let i = 0; i < bytes.length; i += 1) {
+    binary += String.fromCharCode(bytes[i]);
+  }
+  return btoa(binary);
+}
+
+function isCircleCiEnabled(env) {
+  return Boolean(
+    String(env.CIRCLECI_TOKEN || "").trim() &&
+      String(env.CIRCLECI_PROJECT_SLUG || "").trim()
+  );
+}
+
 function getRunnerBaseUrl(env) {
   return String(env.RUNNER_URL || "").trim().replace(/\/+$/, "");
 }
@@ -87,6 +105,31 @@ async function tgSend(env, text, extra = {}) {
     parse_mode: "HTML",
     ...extra,
   });
+}
+
+async function triggerCircleCi(env, parameters) {
+  const slug = String(env.CIRCLECI_PROJECT_SLUG || "").trim();
+  const token = String(env.CIRCLECI_TOKEN || "").trim();
+  const branch = String(env.GITHUB_BRANCH || "main").trim() || "main";
+
+  const res = await fetch(`https://circleci.com/api/v2/project/${slug}/pipeline`, {
+    method: "POST",
+    headers: {
+      "Circle-Token": token,
+      "Content-Type": "application/json",
+      Accept: "application/json",
+      "User-Agent": "actu-tech-telegram-worker",
+    },
+    body: JSON.stringify({
+      branch,
+      parameters,
+    }),
+  });
+  if (!res.ok) {
+    const txt = await res.text();
+    throw new Error(`CircleCI trigger failed (${res.status}): ${txt.slice(0, 300)}`);
+  }
+  return res.json();
 }
 
 async function callRunner(env, path, payload) {
@@ -167,6 +210,13 @@ async function githubTriggerGenerate(env, mode, topic = "") {
 }
 
 async function triggerGenerate(env, mode, topic = "") {
+  if (isCircleCiEnabled(env)) {
+    return triggerCircleCi(env, {
+      action: "generate",
+      mode,
+      topic_b64: utf8ToBase64(topic),
+    });
+  }
   if (getRunnerBaseUrl(env)) {
     return callRunner(env, "/api/generate", {
       mode,
@@ -178,6 +228,29 @@ async function triggerGenerate(env, mode, topic = "") {
 }
 
 async function triggerAction(env, action, payload) {
+  if (isCircleCiEnabled(env)) {
+    if (action === "publish_video") {
+      return triggerCircleCi(env, {
+        action: "publish",
+        video_id: payload.video_id,
+      });
+    }
+    if (action === "reject_video") {
+      return triggerCircleCi(env, {
+        action: "reject",
+        video_id: payload.video_id,
+      });
+    }
+    if (action === "revise_video") {
+      return triggerCircleCi(env, {
+        action: "revise",
+        video_id: payload.video_id,
+        feedback_b64: utf8ToBase64(payload.feedback_text || ""),
+        voice_file_id: payload.voice_file_id || "",
+      });
+    }
+    throw new Error(`Action CircleCI inconnue : ${action}`);
+  }
   if (getRunnerBaseUrl(env)) {
     const routes = {
       publish_video: "/api/publish",
@@ -194,12 +267,47 @@ async function triggerAction(env, action, payload) {
 }
 
 async function handleStatus(env) {
+  if (isCircleCiEnabled(env)) {
+    const slug = String(env.CIRCLECI_PROJECT_SLUG || "").trim();
+    const token = String(env.CIRCLECI_TOKEN || "").trim();
+    try {
+      const res = await fetch(`https://circleci.com/api/v2/project/${slug}/pipeline`, {
+        headers: {
+          "Circle-Token": token,
+          Accept: "application/json",
+          "User-Agent": "actu-tech-telegram-worker",
+        },
+      });
+      if (!res.ok) {
+        await tgSend(
+          env,
+          `🟡 CircleCI configuré (<code>${escapeHtml(slug)}</code>) mais API HTTP <code>${res.status}</code>.`
+        );
+        return;
+      }
+      const data = await res.json();
+      const latest = (data.items || [])[0];
+      const latestTxt = latest
+        ? `#${latest.number} • ${latest.state} (${latest.created_at})`
+        : "aucun pipeline encore lancé";
+      await tgSend(
+        env,
+        `🟢 <b>Mode CircleCI actif</b> (<code>${escapeHtml(slug)}</code>)\n` +
+          `• Dernier pipeline : <code>${escapeHtml(latestTxt)}</code>\n` +
+          `• Crons auto : <b>11h00</b> (Actu) et <b>17h30</b> (Concept) UTC+1`
+      );
+    } catch (err) {
+      await tgSend(env, `🔴 Erreur CircleCI : ${escapeHtml(String(err.message || err))}`);
+    }
+    return;
+  }
+
   const base = getRunnerBaseUrl(env);
   if (!base) {
     await tgSend(
       env,
       `⚙️ <b>Mode actuel :</b> GitHub Actions (<code>${escapeHtml(env.GITHUB_REPO || "non défini")}</code>)\n` +
-        `<i>Configure RUNNER_URL dans wrangler.toml pour basculer sur Hugging Face Spaces.</i>`
+        `<i>Ajoute le secret CIRCLECI_TOKEN sur Cloudflare pour activer CircleCI.</i>`
     );
     return;
   }
@@ -220,7 +328,7 @@ async function handleStatus(env) {
       : "aucune";
     await tgSend(
       env,
-      `🟢 <b>Runner Hugging Face en ligne</b>\n` +
+      `🟢 <b>Runner en ligne</b>\n` +
         `• URL : ${escapeHtml(base)}\n` +
         `• File d'attente : <b>${Number(data.queue_size || 0)}</b>\n` +
         `• Tâche en cours : <code>${escapeHtml(cur)}</code>\n` +
@@ -313,7 +421,7 @@ async function handleMessage(msg, env) {
         `• <b>Génération auto</b> : 11h00 (Actu) et 17h30 (Concept) UTC+1\n` +
         `• <code>/new_news [sujet optionnel]</code> — Générer une vidéo d'actualité maintenant\n` +
         `• <code>/new_concept [sujet optionnel]</code> — Générer une vidéo concept maintenant\n` +
-        `• <code>/status</code> — Vérifier l'état du serveur vidéo\n` +
+        `• <code>/status</code> — Vérifier l'état du pipeline cloud\n` +
         `• <b>Modifier une vidéo</b> : clique sur ✏️ <i>Modifier</i> ou réponds directement (texte ou vocal 🎤) au message de la vidéo.`
     );
     return;
