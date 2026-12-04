@@ -81,7 +81,7 @@ commands:
           name: Notify Telegram on failure
           when: on_fail
           command: |
-            python - << 'PY'
+            python - \<< 'PY'
             import os
             try:
                 from automation.telegram_bot import send_message
@@ -110,7 +110,7 @@ jobs:
             PARAM_TOPIC: << pipeline.parameters.topic >>
             PARAM_TOPIC_B64: << pipeline.parameters.topic_b64 >>
           command: |
-            python - << 'PY'
+            python - \<< 'PY'
             import base64, json, os, subprocess
 
             mode = os.environ.get("PARAM_MODE") or "news"
@@ -171,7 +171,7 @@ jobs:
             PARAM_FEEDBACK_B64: << pipeline.parameters.feedback_b64 >>
             PARAM_VOICE_ID: << pipeline.parameters.voice_file_id >>
           command: |
-            python - << 'PY'
+            python - \<< 'PY'
             import base64, json, os, subprocess
 
             vid = os.environ.get("PARAM_VIDEO_ID", "").strip()
@@ -241,7 +241,7 @@ jobs:
           environment:
             PARAM_VIDEO_ID: << pipeline.parameters.video_id >>
           command: |
-            python - << 'PY'
+            python - \<< 'PY'
             import os, subprocess
 
             vid = os.environ.get("PARAM_VIDEO_ID", "").strip()
@@ -292,7 +292,7 @@ jobs:
           environment:
             PARAM_VIDEO_ID: << pipeline.parameters.video_id >>
           command: |
-            python - << 'PY'
+            python - \<< 'PY'
             import os, subprocess
 
             vid = os.environ.get("PARAM_VIDEO_ID", "").strip()
