@@ -2,7 +2,11 @@ name = "actu-tech-telegram-webhook"
 main = "src/index.js"
 compatibility_date = "2025-01-01"
 
+[triggers]
+crons = ["0 10 * * *", "30 16 * * *"]
+
 [vars]
-# Remplace par ton dépôt GitHub (ex: "mon-compte/actu-tech-videos")
 GITHUB_REPO = "houndjoobed-cmyk/actu-tech-videos"
 GITHUB_BRANCH = "main"
+# URL publique du Space Hugging Face (ex: "https://monpseudo-actu-tech-videos.hf.space")
+RUNNER_URL = ""

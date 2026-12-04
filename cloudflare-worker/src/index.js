@@ -1,5 +1,5 @@
 export default {
-  async fetch(request, env) {
+  async fetch(request, env, ctx) {
     if (request.method === "GET") {
       return new Response("Actu Tech Telegram Webhook OK", { status: 200 });
     }
@@ -29,6 +29,23 @@ export default {
 
     return new Response("OK", { status: 200 });
   },
+
+  async scheduled(event, env, ctx) {
+    const mode = event.cron === "30 16 * * *" ? "concept" : "news";
+    ctx.waitUntil(
+      (async () => {
+        try {
+          await triggerGenerate(env, mode, "");
+        } catch (err) {
+          console.error("Scheduled error:", err);
+          await tgSend(
+            env,
+            `⚠️ Erreur planification (${mode}) : ${escapeHtml(String(err.message || err))}`
+          );
+        }
+      })()
+    );
+  },
 };
 
 function isAuthorizedChat(chatId, env) {
@@ -40,6 +57,18 @@ function escapeHtml(text) {
     .replace(/&/g, "&amp;")
     .replace(/</g, "&lt;")
     .replace(/>/g, "&gt;");
+}
+
+function getRunnerBaseUrl(env) {
+  return String(env.RUNNER_URL || "").trim().replace(/\/+$/, "");
+}
+
+function getRunnerSecret(env) {
+  return String(env.RUNNER_API_SECRET || env.TELEGRAM_WEBHOOK_SECRET || "").trim();
+}
+
+function sleep(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
 async function tgApi(env, method, body) {
@@ -58,6 +87,35 @@ async function tgSend(env, text, extra = {}) {
     parse_mode: "HTML",
     ...extra,
   });
+}
+
+async function callRunner(env, path, payload) {
+  const base = getRunnerBaseUrl(env);
+  const secret = getRunnerSecret(env);
+  if (!secret) {
+    throw new Error("RUNNER_API_SECRET / TELEGRAM_WEBHOOK_SECRET manquant.");
+  }
+  const url = `${base}${path}`;
+  const init = {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${secret}`,
+      "Content-Type": "application/json",
+      "User-Agent": "actu-tech-telegram-worker",
+    },
+    body: JSON.stringify(payload),
+  };
+
+  let res = await fetch(url, init);
+  if (res.status === 502 || res.status === 503 || res.status === 504) {
+    await sleep(2000);
+    res = await fetch(url, init);
+  }
+  if (!res.ok) {
+    const txt = await res.text();
+    throw new Error(`Runner ${path} failed (${res.status}): ${txt.slice(0, 300)}`);
+  }
+  return res.json();
 }
 
 async function githubDispatch(env, eventType, payload) {
@@ -108,6 +166,71 @@ async function githubTriggerGenerate(env, mode, topic = "") {
   }
 }
 
+async function triggerGenerate(env, mode, topic = "") {
+  if (getRunnerBaseUrl(env)) {
+    return callRunner(env, "/api/generate", {
+      mode,
+      topic,
+      send_telegram: true,
+    });
+  }
+  return githubTriggerGenerate(env, mode, topic);
+}
+
+async function triggerAction(env, action, payload) {
+  if (getRunnerBaseUrl(env)) {
+    const routes = {
+      publish_video: "/api/publish",
+      reject_video: "/api/reject",
+      revise_video: "/api/revise",
+    };
+    const path = routes[action];
+    if (!path) {
+      throw new Error(`Action runner inconnue : ${action}`);
+    }
+    return callRunner(env, path, payload);
+  }
+  return githubDispatch(env, action, payload);
+}
+
+async function handleStatus(env) {
+  const base = getRunnerBaseUrl(env);
+  if (!base) {
+    await tgSend(
+      env,
+      `⚙️ <b>Mode actuel :</b> GitHub Actions (<code>${escapeHtml(env.GITHUB_REPO || "non défini")}</code>)\n` +
+        `<i>Configure RUNNER_URL dans wrangler.toml pour basculer sur Hugging Face Spaces.</i>`
+    );
+    return;
+  }
+  try {
+    const res = await fetch(`${base}/health`, {
+      headers: { "User-Agent": "actu-tech-telegram-worker" },
+    });
+    if (!res.ok) {
+      await tgSend(env, `🟡 Runner joignable mais statut HTTP <code>${res.status}</code> (${escapeHtml(base)}).`);
+      return;
+    }
+    const data = await res.json();
+    const cur = data.current_job
+      ? `${data.current_job.type}${data.current_job.mode ? ` (${data.current_job.mode})` : ""}`
+      : "aucune";
+    const last = data.last_job
+      ? `${data.last_job.type} → ${data.last_job.status}`
+      : "aucune";
+    await tgSend(
+      env,
+      `🟢 <b>Runner Hugging Face en ligne</b>\n` +
+        `• URL : ${escapeHtml(base)}\n` +
+        `• File d'attente : <b>${Number(data.queue_size || 0)}</b>\n` +
+        `• Tâche en cours : <code>${escapeHtml(cur)}</code>\n` +
+        `• Dernière tâche : <code>${escapeHtml(last)}</code>`
+    );
+  } catch (err) {
+    await tgSend(env, `🔴 Runner injoignable : ${escapeHtml(String(err.message || err))}`);
+  }
+}
+
 async function handleCallback(cq, env) {
   const chatId = cq.message?.chat?.id;
   if (!isAuthorizedChat(chatId, env)) {
@@ -130,7 +253,7 @@ async function handleCallback(cq, env) {
       callback_query_id: cq.id,
       text: "Publication lancée sur les réseaux !",
     });
-    await githubDispatch(env, "publish_video", { video_id: videoId });
+    await triggerAction(env, "publish_video", { video_id: videoId });
     await tgApi(env, "editMessageReplyMarkup", {
       chat_id: chatId,
       message_id: cq.message.message_id,
@@ -145,7 +268,7 @@ async function handleCallback(cq, env) {
       callback_query_id: cq.id,
       text: "Vidéo rejetée.",
     });
-    await githubDispatch(env, "reject_video", { video_id: videoId });
+    await triggerAction(env, "reject_video", { video_id: videoId });
     await tgApi(env, "editMessageReplyMarkup", {
       chat_id: chatId,
       message_id: cq.message.message_id,
@@ -190,14 +313,20 @@ async function handleMessage(msg, env) {
         `• <b>Génération auto</b> : 11h00 (Actu) et 17h30 (Concept) UTC+1\n` +
         `• <code>/new_news [sujet optionnel]</code> — Générer une vidéo d'actualité maintenant\n` +
         `• <code>/new_concept [sujet optionnel]</code> — Générer une vidéo concept maintenant\n` +
+        `• <code>/status</code> — Vérifier l'état du serveur vidéo\n` +
         `• <b>Modifier une vidéo</b> : clique sur ✏️ <i>Modifier</i> ou réponds directement (texte ou vocal 🎤) au message de la vidéo.`
     );
     return;
   }
 
+  if (text.startsWith("/status")) {
+    await handleStatus(env);
+    return;
+  }
+
   if (text.startsWith("/new_news")) {
     const topic = text.replace(/^\/new_news\s*/i, "").trim();
-    await githubTriggerGenerate(env, "news", topic);
+    await triggerGenerate(env, "news", topic);
     await tgSend(
       env,
       `🎬 Génération d'une vidéo <b>Actu IA/Tech</b> lancée${topic ? ` sur : <i>${escapeHtml(topic)}</i>` : ""}.\nTu la recevras ici dans ~3–4 minutes.`
@@ -207,7 +336,7 @@ async function handleMessage(msg, env) {
 
   if (text.startsWith("/new_concept")) {
     const topic = text.replace(/^\/new_concept\s*/i, "").trim();
-    await githubTriggerGenerate(env, "concept", topic);
+    await triggerGenerate(env, "concept", topic);
     await tgSend(
       env,
       `🧠 Génération d'une vidéo <b>Concept Tech</b> lancée${topic ? ` sur : <i>${escapeHtml(topic)}</i>` : ""}.\nTu la recevras ici dans ~3–4 minutes.`
@@ -229,7 +358,7 @@ async function handleMessage(msg, env) {
         return;
       }
 
-      await githubDispatch(env, "revise_video", {
+      await triggerAction(env, "revise_video", {
         video_id: videoId,
         feedback_text: feedbackText,
         voice_file_id: voiceFileId,
