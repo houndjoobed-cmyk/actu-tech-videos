@@ -15,7 +15,7 @@ from pydantic import ValidationError
 
 from automation.schema import VideoStoryboard, build_outro_scene
 
-DEFAULT_MODEL = os.environ.get("GEMINI_MODEL", "gemini-2.5-flash")
+DEFAULT_MODEL = os.environ.get("GEMINI_MODEL", "").strip() or "gemini-3.5-flash-lite"
 
 PHONETIC_GUIDE = """
 RÈGLES OBLIGATOIRES POUR LA SYNTHÈSE VOCALE FRANÇAISE (`tts` vs `display`) :
