@@ -7,6 +7,7 @@ import json
 import os
 import pathlib
 import re
+import time
 from typing import Any, Literal
 
 from google import genai
@@ -161,6 +162,71 @@ def _recent_topics_summary(history: dict[str, Any], limit: int = 40) -> list[str
     return out
 
 
+def _is_transient_gemini_error(exc: Exception) -> bool:
+    msg = str(exc)
+    markers = (
+        "503",
+        "429",
+        "500",
+        "504",
+        "UNAVAILABLE",
+        "RESOURCE_EXHAUSTED",
+        "DEADLINE_EXCEEDED",
+        "high demand",
+        "overloaded",
+    )
+    return any(m in msg for m in markers)
+
+
+def _call_gemini_with_retry(
+    client: genai.Client,
+    contents: Any,
+    config: types.GenerateContentConfig,
+    retries: int = 5,
+) -> Any:
+    models: list[str] = [DEFAULT_MODEL]
+    for extra in os.environ.get("GEMINI_FALLBACK_MODELS", "").split(","):
+        m = extra.strip()
+        if m and m not in models:
+            models.append(m)
+    if "gemini-3.5-flash" not in models:
+        models.append("gemini-3.5-flash")
+
+    delays = [4, 8, 15, 25, 35]
+    last_exc: Exception | None = None
+
+    for idx, model_name in enumerate(models):
+        max_attempts = retries if idx == 0 else 3
+        for attempt in range(max_attempts):
+            try:
+                return client.models.generate_content(
+                    model=model_name,
+                    contents=contents,
+                    config=config,
+                )
+            except Exception as exc:
+                msg = str(exc)
+                if idx > 0 and ("404" in msg or "NOT_FOUND" in msg):
+                    break
+                last_exc = exc
+                if _is_transient_gemini_error(exc) and attempt < max_attempts - 1:
+                    delay = delays[min(attempt, len(delays) - 1)]
+                    print(
+                        f"[storyboard_gen] Gemini transient error on {model_name} "
+                        f"(attempt {attempt + 1}/{max_attempts}), retrying in {delay}s...",
+                        flush=True,
+                    )
+                    time.sleep(delay)
+                    continue
+                if _is_transient_gemini_error(exc):
+                    break
+                raise
+
+    if last_exc is not None:
+        raise last_exc
+    raise RuntimeError("Aucun modèle Gemini disponible.")
+
+
 def _research_latest_news(
     client: genai.Client,
     recent_topics: list[str],
@@ -219,8 +285,8 @@ def _research_latest_news(
         print(f"[storyboard_gen] Google Search fallback triggered: {exc}")
 
     # Fallback without search tool if search grounding is unavailable on the key
-    resp = client.models.generate_content(
-        model=DEFAULT_MODEL,
+    resp = _call_gemini_with_retry(
+        client=client,
         contents=query_prompt.replace("Utilise Google Search pour trouver", "Propose"),
         config=types.GenerateContentConfig(temperature=0.3),
     )
@@ -279,8 +345,8 @@ def _generate_json_with_retry(
     current_prompt = prompt
 
     for attempt in range(2):
-        resp = client.models.generate_content(
-            model=DEFAULT_MODEL,
+        resp = _call_gemini_with_retry(
+            client=client,
             contents=current_prompt,
             config=types.GenerateContentConfig(
                 response_mime_type="application/json",
@@ -327,6 +393,7 @@ def generate_storyboard(
     sources: list[str] = []
     if mode == "news":
         brief, sources = _research_latest_news(client, recent, selected_topic or None)
+        time.sleep(2)
         context_block = (
             f"MODE : VEILLE ACTUALITÉ TECH / IA / CYBERSÉCURITÉ\n"
             f"Dossier factuel vérifié :\n{brief}\n\n"
@@ -412,8 +479,8 @@ def transcribe_telegram_voice(audio_path: pathlib.Path) -> str:
     ext = audio_path.suffix.lower()
     mime = "audio/ogg" if ext in (".ogg", ".oga") else "audio/mpeg"
 
-    resp = client.models.generate_content(
-        model=DEFAULT_MODEL,
+    resp = _call_gemini_with_retry(
+        client=client,
         contents=[
             types.Part.from_bytes(data=audio_bytes, mime_type=mime),
             (
