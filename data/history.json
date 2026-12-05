@@ -1,3 +1,21 @@
 {
-  "videos": []
+  "videos": [
+    {
+      "video_id": "20261205-004520-new",
+      "mode": "news",
+      "topic": "Claude 3.5 Opus et Computer Use",
+      "title": "L'IA prend le contrôle de votre écran ! #Shorts",
+      "version": 1,
+      "status": "pending_approval",
+      "created_at": "2026-12-05T00:45:20.968472+00:00",
+      "updated_at": "2026-12-05T00:46:27.395400+00:00",
+      "stats": {
+        "duration_sec": 31.9,
+        "size_mb": 3.42,
+        "frames": 957,
+        "elapsed_sec": 49.3,
+        "tts_engine": "edge-tts (fr-FR-RemyMultilingualNeural)"
+      }
+    }
+  ]
 }
