@@ -121,7 +121,7 @@ def build_outro_scene(scene_id: str, brand: dict[str, Any]) -> SceneSpec:
     return SceneSpec(
         id=scene_id,
         type="outro",
-        tts="Abonne-toi à Actu Tèk I A et Cybersécurité, pour ne rien rater chaque jour.",
+        tts="Abonne-toi à Actu Tech, IA & Cybersécurité, pour ne rien rater chaque jour.",
         display="Abonne-toi à Actu Tech, IA & Cybersécurité, pour ne rien rater chaque jour.",
         kicker="",
         title_lines=[[(line1, "white")], [(line2, "white")]],

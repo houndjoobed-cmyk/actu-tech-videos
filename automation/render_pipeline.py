@@ -150,6 +150,37 @@ def _synthesize_edge_scene(
     return float(len(x) / SR), s0, s1
 
 
+_PIPER_PHONETICS: list[tuple[re.Pattern[str], str]] = [
+    (re.compile(r"\bGitHub\b", re.IGNORECASE), "Guitte-Heub"),
+    (re.compile(r"\bClaude\b", re.IGNORECASE), "Clôde"),
+    (re.compile(r"\bAnthropic\b", re.IGNORECASE), "Antropike"),
+    (re.compile(r"\bOpenAI\b", re.IGNORECASE), "Opène É aïe"),
+    (re.compile(r"\bChatGPT\b", re.IGNORECASE), "Tchatte Jé Pé Té"),
+    (re.compile(r"\bGoogle\b", re.IGNORECASE), "Gougle"),
+    (re.compile(r"\bVercel\b", re.IGNORECASE), "Vèrcèle"),
+    (re.compile(r"\bDocker\b", re.IGNORECASE), "Dokère"),
+    (re.compile(r"\bCloud\b", re.IGNORECASE), "Claoude"),
+    (re.compile(r"\bPull Requests?\b", re.IGNORECASE), "Poule Récouèste"),
+    (re.compile(r"\btokens\b", re.IGNORECASE), "tokènes"),
+    (re.compile(r"\btoken\b", re.IGNORECASE), "tokène"),
+    (re.compile(r"\bbenchmarks\b", re.IGNORECASE), "bèntchemarks"),
+    (re.compile(r"\bbenchmark\b", re.IGNORECASE), "bèntchemark"),
+    (re.compile(r"\bZero Trust\b", re.IGNORECASE), "Zéro Treuste"),
+    (re.compile(r"\bphishing\b", re.IGNORECASE), "fichingue"),
+    (re.compile(r"\bransomware\b", re.IGNORECASE), "ranne-somme-ouère"),
+    (re.compile(r"\bframework\b", re.IGNORECASE), "fréme-oueurke"),
+    (re.compile(r"\bprompts\b", re.IGNORECASE), "pronptes"),
+    (re.compile(r"\bprompt\b", re.IGNORECASE), "pronpte"),
+]
+
+
+def _phonetize_for_piper(text: str) -> str:
+    out = text
+    for pattern, repl in _PIPER_PHONETICS:
+        out = pattern.sub(repl, out)
+    return out
+
+
 def _synthesize_piper_scene(
     text: str,
     voice: Any,
@@ -232,10 +263,14 @@ def synthesize_tts(
                 print(f"[tts] edge-tts failed on {scene.id} ({exc}), falling back to Piper", flush=True)
                 edge_disabled = True
                 pv, psyn = _ensure_piper()
-                dur, s0, s1 = _synthesize_piper_scene(scene.tts, pv, psyn, wav_out)
+                dur, s0, s1 = _synthesize_piper_scene(
+                    _phonetize_for_piper(scene.display), pv, psyn, wav_out
+                )
         else:
             pv, psyn = _ensure_piper()
-            dur, s0, s1 = _synthesize_piper_scene(scene.tts, pv, psyn, wav_out)
+            dur, s0, s1 = _synthesize_piper_scene(
+                _phonetize_for_piper(scene.display), pv, psyn, wav_out
+            )
 
         info[scene.id] = {
             "dur": dur,

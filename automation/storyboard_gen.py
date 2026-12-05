@@ -19,21 +19,14 @@ from automation.schema import VideoStoryboard, build_outro_scene
 DEFAULT_MODEL = os.environ.get("GEMINI_MODEL", "").strip() or "gemini-3.5-flash-lite"
 
 PHONETIC_GUIDE = """
-RÈGLES OBLIGATOIRES POUR LA SYNTHÈSE VOCALE FRANÇAISE (`tts` vs `display`) :
-Le moteur Piper TTS français lit littéralement : il prononce mal l'anglais et certains chiffres.
-Chaque scène DOIT contenir :
-- `display` : texte français propre, orthographe exacte, chiffres et acronymes normaux (affiché en sous-titres).
-- `tts` : texte phonétisé en français naturel pour être LU à voix haute sans accent robotique.
-Exemples obligatoires :
-- Google -> Gougle | GitHub -> Guitte-Heub | Vercel -> Vèrcèle | OpenAI -> Opène É aïe
-- Anthropic -> Antropike | Claude -> Clôde | ChatGPT -> Tchatte Jé Pé Té | GPT-5 -> Jé Pé Té cinq
-- API -> A Pé I | IA -> I A | SaaS -> Sasse | Cloud -> Claoude | Docker -> Dokère
-- CI/CD -> Cé I Cé Dé | RAG -> Rague | WAF -> Oua-fe | DDoS -> Dé Dosse | Zero Trust -> Zéro Treuste
-- tokens -> tokènes | benchmarks -> bèntchemarks | prompt -> pronpte | framework -> fréme-oueurke
-- phishing -> fichingue | ransomware -> ranne-somme-ouère | endpoint -> ènde-poïnte
-- 68,9 % -> soixante-huit virgule neuf pour cent | 15 $ -> quinze dollars | ×3 -> fois trois
-- 2026 -> deux mille vingt-six | 100 ms -> cent millisecondes
-Écrire TOUS les nombres en toutes lettres dans `tts`. Pas d'anglicismes bruts dans `tts`.
+RÈGLES OBLIGATOIRES D'ORTHOGRAPHE ET DE VOIX OFF (`display` et `tts`) :
+Le moteur de voix off par défaut (`edge-tts` multilingue) prononce naturellement le français ET les termes techniques anglais.
+1. ORTHOGRAPHE EXACTE PARTOUT : écris TOUJOURS les vrais noms propres et termes tech correctement orthographiés
+   (GitHub, Claude, Anthropic, OpenAI, ChatGPT, Google, Vercel, Docker, API, Cloud, Pull Request, Commit, tokens, benchmarks, Zero Trust, phishing, ransomware, framework, prompt...)
+   dans TOUS les champs : `title_lines`, `kicker`, `data`, `social`, `display` et `tts`.
+2. INTERDICTION ABSOLUE d'écrire des transcriptions phonétiques inventées (JAMAIS « Guitte-Heub », « Clôde », « Antropike », « Gougle », « Vèrcèle », « tokènes », « bèntchemarks », « Pôle-Request », etc.).
+3. `display` et `tts` doivent contenir la MÊME phrase complète parlée en voix off (1 à 2 phrases fluides, ~12 à 25 mots).
+   Ne mets JAMAIS un simple titre court en MAJUSCULES dans `display` !
 """
 
 SCENE_CATALOG_GUIDE = """
@@ -331,6 +324,65 @@ def pick_topic(
     return "", None
 
 
+_PHONETIC_FIXES: list[tuple[re.Pattern[str], str]] = [
+    (re.compile(r"\bguitte[- ]?heub\b", re.IGNORECASE), "GitHub"),
+    (re.compile(r"\bcl[ôo]de\b", re.IGNORECASE), "Claude"),
+    (re.compile(r"\bantropike\b", re.IGNORECASE), "Anthropic"),
+    (re.compile(r"\bgougle\b", re.IGNORECASE), "Google"),
+    (re.compile(r"\bv[èe]rc[èe]le\b", re.IGNORECASE), "Vercel"),
+    (re.compile(r"\bop[èe]ne\s+[ée]\s+a[ïi]e\b", re.IGNORECASE), "OpenAI"),
+    (re.compile(r"\btchatte\s+j[ée]\s+p[ée]\s+t[ée]\b", re.IGNORECASE), "ChatGPT"),
+    (re.compile(r"\bdok[èe]re\b", re.IGNORECASE), "Docker"),
+    (re.compile(r"\bclaoude\b", re.IGNORECASE), "Cloud"),
+    (re.compile(r"\btok[èe]nes\b", re.IGNORECASE), "tokens"),
+    (re.compile(r"\btok[èe]ne\b", re.IGNORECASE), "token"),
+    (re.compile(r"\bb[èe]ntchemarks\b", re.IGNORECASE), "benchmarks"),
+    (re.compile(r"\bb[èe]ntchemark\b", re.IGNORECASE), "benchmark"),
+    (re.compile(r"\bp(?:[ôo]le|oule)[- ]?request\b", re.IGNORECASE), "Pull Request"),
+    (re.compile(r"\bfichingue\b", re.IGNORECASE), "phishing"),
+    (re.compile(r"\branne[- ]?somme[- ]?ou[èe]re\b", re.IGNORECASE), "ransomware"),
+    (re.compile(r"\bfr[ée]me[- ]?oueurke\b", re.IGNORECASE), "framework"),
+    (re.compile(r"\bpronptes\b", re.IGNORECASE), "prompts"),
+    (re.compile(r"\bpronpte\b", re.IGNORECASE), "prompt"),
+    (re.compile(r"\bsue[- ]?b[ée]nte\b", re.IGNORECASE), "SWE-bench"),
+    (re.compile(r"\bactu\s+t[èe]k\b", re.IGNORECASE), "Actu Tech"),
+]
+
+
+def _clean_text(text: str) -> str:
+    out = text
+    for pattern, repl in _PHONETIC_FIXES:
+        out = pattern.sub(
+            lambda m, r=repl: r.upper() if m.group(0).isupper() else r,
+            out,
+        )
+    return out
+
+
+def _sanitize_payload_spelling(obj: Any) -> Any:
+    if isinstance(obj, str):
+        return _clean_text(obj)
+    if isinstance(obj, list):
+        return [_sanitize_payload_spelling(x) for x in obj]
+    if isinstance(obj, dict):
+        cleaned = {k: _sanitize_payload_spelling(v) for k, v in obj.items()}
+        if "scenes" in cleaned and isinstance(cleaned["scenes"], list):
+            for sc in cleaned["scenes"]:
+                if not isinstance(sc, dict):
+                    continue
+                disp = str(sc.get("display") or "").strip()
+                tts = str(sc.get("tts") or "").strip()
+                if tts and (
+                    (len(disp.split()) < 6 and len(tts.split()) >= 8)
+                    or (len(disp) < 0.55 * len(tts) and disp.isupper())
+                ):
+                    sc["display"] = tts
+                elif disp:
+                    sc["tts"] = disp
+        return cleaned
+    return obj
+
+
 def _generate_json_with_retry(
     client: genai.Client,
     prompt: str,
@@ -356,6 +408,7 @@ def _generate_json_with_retry(
         raw = resp.text or "{}"
         try:
             payload = _extract_json(raw)
+            payload = _sanitize_payload_spelling(payload)
             payload.setdefault("video_id", video_id)
             payload.setdefault("mode", mode)
             payload.setdefault("topic", topic_hint or payload.get("social", {}).get("title", "Tech"))
@@ -533,7 +586,7 @@ STORYBOARD ACTUEL (JSON) :
 {SCENE_CATALOG_GUIDE}
 
 CONSIGNES :
-1. Applique EXACTEMENT les corrections demandées (raccourcir une scène, changer un titre, corriger une prononciation dans `tts`, modifier des chiffres, changer le ton, mettre à jour la légende/hashtags si demandé, etc.).
+1. Applique EXACTEMENT les corrections demandées (raccourcir une scène, changer un titre, corriger un texte ou une formulation, modifier des chiffres, changer le ton, mettre à jour la légende/hashtags si demandé, etc.).
 2. Conserve les autres scènes intactes pour ne pas casser ce que l'utilisateur a déjà validé.
 3. Garde la dernière scène de type `outro` et un total de 6 à 14 scènes numérotées séquentiellement (`s01`, `s02`, ...).
 4. Passe `version` à {storyboard.version + 1}.
