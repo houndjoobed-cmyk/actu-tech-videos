@@ -70,6 +70,24 @@
         "elapsed_sec": 73.4,
         "tts_engine": "edge-tts (fr-FR-RemyMultilingualNeural)"
       }
+    },
+    {
+      "video_id": "20261206-163119-con",
+      "mode": "concept",
+      "topic": "À quoi sert Vercel et le déploiement serverless instantané",
+      "title": "Déployer son site en 2 secondes chrono avec Vercel #Shorts",
+      "version": 1,
+      "status": "pending_approval",
+      "created_at": "2026-12-06T16:31:19.017552+00:00",
+      "updated_at": "2026-12-06T16:32:40.213019+00:00",
+      "topic_id": "vercel-explain",
+      "stats": {
+        "duration_sec": 45.87,
+        "size_mb": 4.0,
+        "frames": 1376,
+        "elapsed_sec": 75.4,
+        "tts_engine": "edge-tts (fr-FR-RemyMultilingualNeural)"
+      }
     }
   ]
 }
