@@ -53,6 +53,23 @@
         "elapsed_sec": 86.2,
         "tts_engine": "edge-tts (fr-FR-RemyMultilingualNeural)"
       }
+    },
+    {
+      "video_id": "20261206-gemini2-flash",
+      "mode": "news",
+      "topic": "Sortie de Gemini 2.0 Flash par Google DeepMind",
+      "title": "Gemini 2.0 Flash est arrivé ! L'ère des agents IA multimodaux #Shorts",
+      "version": 1,
+      "status": "pending_approval",
+      "created_at": "2026-12-06T12:00:00.000000+00:00",
+      "updated_at": "2026-12-06T10:03:01.079536+00:00",
+      "stats": {
+        "duration_sec": 43.17,
+        "size_mb": 3.59,
+        "frames": 1295,
+        "elapsed_sec": 73.4,
+        "tts_engine": "edge-tts (fr-FR-RemyMultilingualNeural)"
+      }
     }
   ]
 }
