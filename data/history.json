@@ -105,6 +105,24 @@
         "elapsed_sec": 112.1,
         "tts_engine": "edge-tts (fr-FR-RemyMultilingualNeural)"
       }
+    },
+    {
+      "video_id": "20261207-163137-con",
+      "mode": "concept",
+      "topic": "C'est quoi le déploiement continu CI/CD et comment ton code arrive en production",
+      "title": "C'est quoi le CI/CD ? Le secret pour envoyer ton code en production ! #Shorts",
+      "version": 1,
+      "status": "pending_approval",
+      "created_at": "2026-12-07T16:31:37.232901+00:00",
+      "updated_at": "2026-12-07T16:33:06.528963+00:00",
+      "topic_id": "cicd-deployment",
+      "stats": {
+        "duration_sec": 55.53,
+        "size_mb": 4.54,
+        "frames": 1666,
+        "elapsed_sec": 82.7,
+        "tts_engine": "edge-tts (fr-FR-RemyMultilingualNeural)"
+      }
     }
   ]
 }
