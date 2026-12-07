@@ -88,6 +88,23 @@
         "elapsed_sec": 75.4,
         "tts_engine": "edge-tts (fr-FR-RemyMultilingualNeural)"
       }
+    },
+    {
+      "video_id": "20261207-100131-new",
+      "mode": "news",
+      "topic": "OpenAI lance GPT-5.2 Pro pour l'ingénierie logicielle autonome",
+      "title": "GPT-5.2 Pro débarque : la fin des simples copilotes logiciels ? #Shorts",
+      "version": 1,
+      "status": "pending_approval",
+      "created_at": "2026-12-07T10:01:31.742765+00:00",
+      "updated_at": "2026-12-07T10:03:35.045904+00:00",
+      "stats": {
+        "duration_sec": 68.57,
+        "size_mb": 5.19,
+        "frames": 2057,
+        "elapsed_sec": 112.1,
+        "tts_engine": "edge-tts (fr-FR-RemyMultilingualNeural)"
+      }
     }
   ]
 }
