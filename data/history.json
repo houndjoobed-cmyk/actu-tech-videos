@@ -140,6 +140,24 @@
         "elapsed_sec": 81.3,
         "tts_engine": "edge-tts (fr-FR-RemyMultilingualNeural)"
       }
+    },
+    {
+      "video_id": "20260330-184500-docker",
+      "mode": "concept",
+      "topic": "Docker, conteneurs et machines virtuelles expliqués",
+      "title": "C'est quoi Docker ? Conteneurs vs Machines Virtuelles #Shorts",
+      "version": 1,
+      "status": "pending_approval",
+      "created_at": "2026-03-30T18:45:00.000000+00:00",
+      "updated_at": "2026-12-08T16:35:14.588805+00:00",
+      "topic_id": "docker-containers",
+      "stats": {
+        "duration_sec": 58.73,
+        "size_mb": 4.74,
+        "frames": 1762,
+        "elapsed_sec": 89.6,
+        "tts_engine": "edge-tts (fr-FR-RemyMultilingualNeural)"
+      }
     }
   ]
 }
