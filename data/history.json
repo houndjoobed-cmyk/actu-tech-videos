@@ -123,6 +123,23 @@
         "elapsed_sec": 82.7,
         "tts_engine": "edge-tts (fr-FR-RemyMultilingualNeural)"
       }
+    },
+    {
+      "video_id": "20261208-100120-new",
+      "mode": "news",
+      "topic": "OpenAI o1 : L'IA qui réfléchit avant de parler",
+      "title": "OpenAI o1 : L'IA qui sait enfin réfléchir ! #Shorts",
+      "version": 1,
+      "status": "pending_approval",
+      "created_at": "2026-12-08T10:01:20.271025+00:00",
+      "updated_at": "2026-12-08T10:03:10.503072+00:00",
+      "stats": {
+        "duration_sec": 56.6,
+        "size_mb": 4.74,
+        "frames": 1698,
+        "elapsed_sec": 81.3,
+        "tts_engine": "edge-tts (fr-FR-RemyMultilingualNeural)"
+      }
     }
   ]
 }
