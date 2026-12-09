@@ -175,6 +175,24 @@
         "elapsed_sec": 73.7,
         "tts_engine": "edge-tts (fr-FR-RemyMultilingualNeural)"
       }
+    },
+    {
+      "video_id": "20261209-163136-con",
+      "mode": "concept",
+      "topic": "C'est quoi une API REST et comment deux applications communiquent entre elles",
+      "title": "C'est quoi une API REST et comment ça marche ? #Shorts",
+      "version": 1,
+      "status": "pending_approval",
+      "created_at": "2026-12-09T16:31:36.397620+00:00",
+      "updated_at": "2026-12-09T16:33:33.353629+00:00",
+      "topic_id": "api-rest",
+      "stats": {
+        "duration_sec": 46.23,
+        "size_mb": 3.89,
+        "frames": 1387,
+        "elapsed_sec": 65.2,
+        "tts_engine": "edge-tts (fr-FR-RemyMultilingualNeural)"
+      }
     }
   ]
 }
