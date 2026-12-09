@@ -158,6 +158,23 @@
         "elapsed_sec": 89.6,
         "tts_engine": "edge-tts (fr-FR-RemyMultilingualNeural)"
       }
+    },
+    {
+      "video_id": "20261209-100556-new",
+      "mode": "news",
+      "topic": "Veille Tech, IA et Cybersécurité de la semaine",
+      "title": "Le meilleur de la Tech et de l'IA décrypté cette semaine ! #Shorts",
+      "version": 1,
+      "status": "pending_approval",
+      "created_at": "2026-12-09T10:05:56.092549+00:00",
+      "updated_at": "2026-12-09T10:07:57.950702+00:00",
+      "stats": {
+        "duration_sec": 54.3,
+        "size_mb": 4.74,
+        "frames": 1629,
+        "elapsed_sec": 73.7,
+        "tts_engine": "edge-tts (fr-FR-RemyMultilingualNeural)"
+      }
     }
   ]
 }
