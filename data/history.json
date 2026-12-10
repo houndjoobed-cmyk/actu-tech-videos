@@ -193,6 +193,23 @@
         "elapsed_sec": 65.2,
         "tts_engine": "edge-tts (fr-FR-RemyMultilingualNeural)"
       }
+    },
+    {
+      "video_id": "20261210-100118-new",
+      "mode": "news",
+      "topic": "Anthropic lance Claude 4.0 avec raisonnement hybride",
+      "title": "Anthropic lance Claude 4.0 : La révolution des agents autonomes ! #Shorts",
+      "version": 1,
+      "status": "pending_approval",
+      "created_at": "2026-12-10T10:01:18.625326+00:00",
+      "updated_at": "2026-12-10T10:03:02.931141+00:00",
+      "stats": {
+        "duration_sec": 56.97,
+        "size_mb": 4.89,
+        "frames": 1709,
+        "elapsed_sec": 89.1,
+        "tts_engine": "edge-tts (fr-FR-RemyMultilingualNeural)"
+      }
     }
   ]
 }
