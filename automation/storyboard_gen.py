@@ -16,7 +16,7 @@ from pydantic import ValidationError
 
 from automation.schema import VideoStoryboard, build_outro_scene
 
-DEFAULT_MODEL = os.environ.get("GEMINI_MODEL", "").strip() or "gemini-3.5-flash-lite"
+DEFAULT_MODEL = os.environ.get("GEMINI_MODEL", "").strip() or "gemini-4-hydrogen"
 
 PHONETIC_GUIDE = """
 RÈGLES OBLIGATOIRES D'ORTHOGRAPHE ET DE VOIX OFF (`display` et `tts`) :
@@ -182,8 +182,8 @@ def _call_gemini_with_retry(
         m = extra.strip()
         if m and m not in models:
             models.append(m)
-    if "gemini-3.5-flash" not in models:
-        models.append("gemini-3.5-flash")
+    if "gemini-3.5-flash-lite" not in models:
+        models.append("gemini-3.5-flash-lite")
 
     delays = [4, 8, 15, 25, 35]
     last_exc: Exception | None = None
@@ -199,9 +199,15 @@ def _call_gemini_with_retry(
                 )
             except Exception as exc:
                 msg = str(exc)
+                last_exc = exc
+                if ("404" in msg or "NOT_FOUND" in msg) and idx < len(models) - 1:
+                    print(
+                        f"[storyboard_gen] Model {model_name} unavailable (404), falling back...",
+                        flush=True,
+                    )
+                    break
                 if idx > 0 and ("404" in msg or "NOT_FOUND" in msg):
                     break
-                last_exc = exc
                 if _is_transient_gemini_error(exc) and attempt < max_attempts - 1:
                     delay = delays[min(attempt, len(delays) - 1)]
                     print(
