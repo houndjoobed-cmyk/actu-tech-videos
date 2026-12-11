@@ -1712,79 +1712,124 @@ def render_video(
         entry["id"]: compute_word_timings(entry, info) for entry in timeline
     }
 
-    if storyboard.mode == "news":
-        from automation.style_news import build_news_renderer
-
-        frame_at, scene_events = build_news_renderer(
-            storyboard, brand, timeline, word_timings_by_scene, work_dir
-        )
-    else:
-        from automation.style_concept import build_concept_renderer
-
-        frame_at, scene_events = build_concept_renderer(
-            storyboard, brand, timeline, word_timings_by_scene, work_dir
-        )
-
-    mix_path = mix_audio(timeline, scene_events, total_dur, work_dir, mode=storyboard.mode)
-    if on_progress:
-        on_progress("audio_done", f"{tts_engine_label} + SFX + musique")
-        on_progress("render_start", f"Encodage {len(timeline)} scènes ({round(total_dur, 1)}s)…")
-
-    # Save 4-panel preview contact sheet + full-coverage QA sheet
-    sheet_indices = sorted({0, min(2, len(timeline) - 1), min(len(timeline) // 2, len(timeline) - 1), len(timeline) - 1})
-    sheet_imgs = []
-    for idx in sheet_indices:
-        sc = timeline[idx]
-        gt = sc["start"] + min(sc["D"] - 0.3, sc["D"] * 0.78)
-        sheet_imgs.append(cv2.resize(frame_at(gt), (360, 640), interpolation=cv2.INTER_AREA))
-    if sheet_imgs:
-        sheet_path = output_mp4.parent / "preview_sheet.png"
-        cv2.imwrite(str(sheet_path), np.hstack(sheet_imgs)[:, :, ::-1])
-
-    qa_sheet_path = _build_full_qa_sheet(timeline, frame_at, output_mp4.parent / "qa_sheet.jpg")
-
+    engine_pref = os.environ.get("RENDER_ENGINE", "html").strip().lower()
     ffmpeg_bin = _find_ffmpeg()
     silent_mp4 = work_dir / "silent.mp4"
+    preview_sheet_path = output_mp4.parent / "preview_sheet.png"
+    qa_sheet_path = output_mp4.parent / "qa_sheet.jpg"
     n_frames = int(total_dur * E.FPS)
-    proc = subprocess.Popen(
-        [
-            ffmpeg_bin,
-            "-y",
-            "-v",
-            "error",
-            "-f",
-            "rawvideo",
-            "-pix_fmt",
-            "rgb24",
-            "-s",
-            f"{E.W}x{E.H}",
-            "-r",
-            str(E.FPS),
-            "-i",
-            "-",
-            "-c:v",
-            "libx264",
-            "-preset",
-            "veryfast",
-            "-crf",
-            "19",
-            "-pix_fmt",
-            "yuv420p",
-            "-movflags",
-            "+faststart",
-            str(silent_mp4),
-        ],
-        stdin=subprocess.PIPE,
-    )
-    assert proc.stdin is not None
-    for k in range(n_frames):
-        proc.stdin.write(frame_at(k / E.FPS).tobytes())
-        if k % 150 == 0:
-            print(f"[render] frame {k}/{n_frames} ({round(time.time() - t_start, 1)}s)", flush=True)
-    proc.stdin.close()
-    rc = proc.wait()
-    if rc != 0:
-        raise RuntimeError(f"ffmpeg silent encode failed with code {rc}")
+    render_engine_used = "pillow"
+    mix_path: pathlib.Path | None = None
+
+    if engine_pref != "pillow":
+        try:
+            if storyboard.mode == "news":
+                from automation.html_news import build_news_html
+
+                html_path, scene_events = build_news_html(
+                    storyboard, brand, timeline, word_timings_by_scene, work_dir
+                )
+            else:
+                from automation.html_concept import build_concept_html
+
+                html_path, scene_events = build_concept_html(
+                    storyboard, brand, timeline, word_timings_by_scene, work_dir
+                )
+
+            mix_path = mix_audio(timeline, scene_events, total_dur, work_dir, mode=storyboard.mode)
+            if on_progress:
+                on_progress("audio_done", f"{tts_engine_label} + SFX + musique")
+                on_progress("render_start", f"Rendu HTML/GSAP {len(timeline)} scènes ({round(total_dur, 1)}s)…")
+
+            from automation.html_renderer import render_html_to_mp4
+
+            render_html_to_mp4(
+                html_path=html_path,
+                timeline=timeline,
+                total_dur=total_dur,
+                fps=E.FPS,
+                silent_mp4=silent_mp4,
+                preview_sheet_path=preview_sheet_path,
+                qa_sheet_path=qa_sheet_path,
+                ffmpeg_bin=ffmpeg_bin,
+                t_start=t_start,
+            )
+            render_engine_used = "html-gsap-chromium"
+        except Exception as exc:
+            print(f"[render] HTML/Chromium renderer unavailable ({exc}), falling back to Pillow renderer", flush=True)
+            render_engine_used = "pillow-fallback"
+
+    if render_engine_used != "html-gsap-chromium":
+        if storyboard.mode == "news":
+            from automation.style_news import build_news_renderer
+
+            frame_at, scene_events = build_news_renderer(
+                storyboard, brand, timeline, word_timings_by_scene, work_dir
+            )
+        else:
+            from automation.style_concept import build_concept_renderer
+
+            frame_at, scene_events = build_concept_renderer(
+                storyboard, brand, timeline, word_timings_by_scene, work_dir
+            )
+
+        mix_path = mix_audio(timeline, scene_events, total_dur, work_dir, mode=storyboard.mode)
+        if on_progress:
+            on_progress("audio_done", f"{tts_engine_label} + SFX + musique")
+            on_progress("render_start", f"Encodage {len(timeline)} scènes ({round(total_dur, 1)}s)…")
+
+        sheet_indices = sorted({0, min(2, len(timeline) - 1), min(len(timeline) // 2, len(timeline) - 1), len(timeline) - 1})
+        sheet_imgs = []
+        for idx in sheet_indices:
+            sc = timeline[idx]
+            gt = sc["start"] + min(sc["D"] - 0.3, sc["D"] * 0.78)
+            sheet_imgs.append(cv2.resize(frame_at(gt), (360, 640), interpolation=cv2.INTER_AREA))
+        if sheet_imgs:
+            cv2.imwrite(str(preview_sheet_path), np.hstack(sheet_imgs)[:, :, ::-1])
+
+        qa_sheet_path = _build_full_qa_sheet(timeline, frame_at, qa_sheet_path)
+
+        proc = subprocess.Popen(
+            [
+                ffmpeg_bin,
+                "-y",
+                "-v",
+                "error",
+                "-f",
+                "rawvideo",
+                "-pix_fmt",
+                "rgb24",
+                "-s",
+                f"{E.W}x{E.H}",
+                "-r",
+                str(E.FPS),
+                "-i",
+                "-",
+                "-c:v",
+                "libx264",
+                "-preset",
+                "veryfast",
+                "-crf",
+                "19",
+                "-pix_fmt",
+                "yuv420p",
+                "-movflags",
+                "+faststart",
+                str(silent_mp4),
+            ],
+            stdin=subprocess.PIPE,
+        )
+        assert proc.stdin is not None
+        for k in range(n_frames):
+            proc.stdin.write(frame_at(k / E.FPS).tobytes())
+            if k % 150 == 0:
+                print(f"[render] frame {k}/{n_frames} ({round(time.time() - t_start, 1)}s)", flush=True)
+        proc.stdin.close()
+        rc = proc.wait()
+        if rc != 0:
+            raise RuntimeError(f"ffmpeg silent encode failed with code {rc}")
+
+    assert mix_path is not None
 
     subprocess.run(
         [
@@ -1824,6 +1869,7 @@ def render_video(
         "frames": n_frames,
         "elapsed_sec": round(time.time() - t_start, 1),
         "tts_engine": tts_engine_label,
+        "render_engine": render_engine_used,
         "qa_sheet_path": str(qa_sheet_path),
     }
     if on_progress:

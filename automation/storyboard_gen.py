@@ -129,7 +129,10 @@ def _get_client() -> genai.Client:
     api_key = os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_API_KEY")
     if not api_key:
         raise RuntimeError("Variable d'environnement GEMINI_API_KEY manquante.")
-    return genai.Client(api_key=api_key)
+    try:
+        return genai.Client(api_key=api_key, http_options=types.HttpOptions(timeout=65_000))
+    except TypeError:
+        return genai.Client(api_key=api_key)
 
 
 def _extract_json(raw_text: str) -> dict[str, Any]:
@@ -167,15 +170,18 @@ def _is_transient_gemini_error(exc: Exception) -> bool:
         "DEADLINE_EXCEEDED",
         "high demand",
         "overloaded",
+        "timeout",
+        "timed out",
+        "ReadTimeout",
     )
-    return any(m in msg for m in markers)
+    return any(m.lower() in msg.lower() for m in markers)
 
 
 def _call_gemini_with_retry(
     client: genai.Client,
     contents: Any,
     config: types.GenerateContentConfig,
-    retries: int = 5,
+    retries: int = 3,
 ) -> Any:
     models: list[str] = [DEFAULT_MODEL]
     for extra in os.environ.get("GEMINI_FALLBACK_MODELS", "").split(","):
@@ -185,13 +191,17 @@ def _call_gemini_with_retry(
     if "gemini-3.5-flash-lite" not in models:
         models.append("gemini-3.5-flash-lite")
 
-    delays = [4, 8, 15, 25, 35]
+    delays = [4, 10, 20]
     last_exc: Exception | None = None
 
     for idx, model_name in enumerate(models):
-        max_attempts = retries if idx == 0 else 3
+        max_attempts = retries if idx == 0 else 2
         for attempt in range(max_attempts):
             try:
+                print(
+                    f"[storyboard_gen] Calling {model_name} (attempt {attempt + 1}/{max_attempts})...",
+                    flush=True,
+                )
                 return client.models.generate_content(
                     model=model_name,
                     contents=contents,
@@ -304,28 +314,29 @@ def _research_latest_news(
         )
 
     sources: list[str] = []
-    try:
-        resp = client.models.generate_content(
-            model=DEFAULT_MODEL,
-            contents=query_prompt,
-            config=types.GenerateContentConfig(
-                tools=[types.Tool(google_search=types.GoogleSearch())],
-                temperature=0.2,
-            ),
-        )
-        brief = resp.text or ""
-        for cand in getattr(resp, "candidates", []) or []:
-            gm = getattr(cand, "grounding_metadata", None)
-            if gm and getattr(gm, "grounding_chunks", None):
-                for ch in gm.grounding_chunks:
-                    web = getattr(ch, "web", None)
-                    if web and getattr(web, "uri", None):
-                        sources.append(str(web.uri))
-        if brief.strip():
-            merged = list(dict.fromkeys(sources + rss_urls))[:5]
-            return brief, merged
-    except Exception as exc:
-        print(f"[storyboard_gen] Google Search fallback triggered: {exc}")
+    if not rss_items:
+        try:
+            resp = client.models.generate_content(
+                model=DEFAULT_MODEL,
+                contents=query_prompt,
+                config=types.GenerateContentConfig(
+                    tools=[types.Tool(google_search=types.GoogleSearch())],
+                    temperature=0.2,
+                ),
+            )
+            brief = resp.text or ""
+            for cand in getattr(resp, "candidates", []) or []:
+                gm = getattr(cand, "grounding_metadata", None)
+                if gm and getattr(gm, "grounding_chunks", None):
+                    for ch in gm.grounding_chunks:
+                        web = getattr(ch, "web", None)
+                        if web and getattr(web, "uri", None):
+                            sources.append(str(web.uri))
+            if brief.strip():
+                merged = list(dict.fromkeys(sources + rss_urls))[:5]
+                return brief, merged
+        except Exception as exc:
+            print(f"[storyboard_gen] Google Search fallback triggered: {exc}", flush=True)
 
     # Fallback using RSS headlines directly without Google Search grounding
     resp = _call_gemini_with_retry(
@@ -503,8 +514,24 @@ def generate_storyboard(
 
     sources: list[str] = []
     if mode == "news":
-        brief, sources = _research_latest_news(client, recent, selected_topic or None)
-        time.sleep(2)
+        rss_direct = [] if selected_topic else _fetch_rss_headlines(limit=12)
+        if not selected_topic and len(rss_direct) >= 3:
+            excluded = "\n".join(recent) if recent else "Aucun sujet précédent."
+            rss_lines = [
+                f"{idx}. [{it['source']}] {it['title']} — {it['summary']} ({it['url']})"
+                for idx, it in enumerate(rss_direct, 1)
+            ]
+            sources = [it["url"] for it in rss_direct[:5]]
+            brief = (
+                "ACTUALITÉS RÉELLES DU JOUR (FLUX RSS VÉRIFIÉS) :\n"
+                + "\n".join(rss_lines)
+                + f"\n\nChoisis UNE actualité tech ou cybersécurité majeure parmi ces titres (INTERDIT de choisir un sujet déjà traité :\n{excluded})\n"
+                + "Utilise uniquement les URLs correspondantes dans `social.sources` et NE PARLE JAMAIS de notre propre pipeline vidéo."
+            )
+            print(f"[storyboard_gen] Fast-path RSS news ({len(rss_direct)} articles, 1 Gemini call)", flush=True)
+        else:
+            brief, sources = _research_latest_news(client, recent, selected_topic or None)
+            time.sleep(1)
         context_block = (
             f"MODE : VEILLE ACTUALITÉ TECH / IA / CYBERSÉCURITÉ (STYLE DOCUMENTAIRE CINÉMATIQUE)\n"
             f"Dossier factuel vérifié :\n{brief}\n\n"

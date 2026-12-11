@@ -83,6 +83,22 @@ commands:
           paths:
             - tts/vits-piper-fr_FR-siwis-medium
             - fonts
+      - restore_cache:
+          keys:
+            - v1-playwright-{{ checksum "requirements-cloud.txt" }}
+            - v1-playwright-
+      - run:
+          name: Install Playwright Chromium for HTML/GSAP rendering
+          command: |
+            PY_BIN=$(which python)
+            sudo "$PY_BIN" -m playwright install-deps chromium
+            if [ ! -d "/home/circleci/.cache/ms-playwright" ] || [ -z "$(ls -A /home/circleci/.cache/ms-playwright 2>/dev/null)" ]; then
+              python -m playwright install chromium
+            fi
+      - save_cache:
+          key: v1-playwright-{{ checksum "requirements-cloud.txt" }}
+          paths:
+            - /home/circleci/.cache/ms-playwright
 
   notify_on_fail:
     steps:
@@ -114,6 +130,7 @@ jobs:
       - setup_media_deps
       - run:
           name: Generate storyboard, render MP4, upload release & notify Telegram
+          no_output_timeout: 15m
           environment:
             PARAM_MODE: << pipeline.parameters.mode >>
             PARAM_TOPIC: << pipeline.parameters.topic >>
@@ -175,6 +192,7 @@ jobs:
       - setup_media_deps
       - run:
           name: Download storyboard, apply Telegram feedback, upload & notify
+          no_output_timeout: 15m
           environment:
             PARAM_VIDEO_ID: << pipeline.parameters.video_id >>
             PARAM_FEEDBACK: << pipeline.parameters.feedback_text >>
