@@ -361,6 +361,40 @@
         "warnings": [],
         "mean_volume_db": -13.7
       }
+    },
+    {
+      "video_id": "20261211-163129-con",
+      "mode": "concept",
+      "topic": "C'est quoi l'architecture Zero Trust en cybersécurité et pourquoi les mots de passe ne suffisent plus",
+      "title": "Zero Trust vs Mots de passe : La fin de la sécurité classique #Shorts",
+      "version": 1,
+      "status": "pending_approval",
+      "created_at": "2026-12-11T16:31:29.842931+00:00",
+      "updated_at": "2026-12-11T16:39:35.176452+00:00",
+      "topic_id": "zero-trust",
+      "stats": {
+        "duration_sec": 35.4,
+        "size_mb": 2.04,
+        "frames": 1062,
+        "elapsed_sec": 69.7,
+        "tts_engine": "edge-tts (fr-FR-RemyMultilingualNeural)",
+        "render_engine": "html-gsap-chromium",
+        "qa_sheet_path": "/home/circleci/project/output/qa_sheet.jpg"
+      },
+      "qa": {
+        "passed": false,
+        "score": 6,
+        "auto_retried": true,
+        "auto_fixed": [],
+        "blocking": [
+          "Scène s01 : Le texte dans la bulle blanche sous l'icône est tronqué avec '...'.",
+          "Scène s04 : Le texte dans la barre de recherche est entièrement en anglais ('Architecture Zero Trust securite') alors que l'interface est en français."
+        ],
+        "warnings": [
+          "Vérifier l'alignement et la cohérence générale des textes dans les listes."
+        ],
+        "mean_volume_db": -14.0
+      }
     }
   ]
 }
