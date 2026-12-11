@@ -263,6 +263,39 @@
         "elapsed_sec": 64.7,
         "tts_engine": "edge-tts (fr-FR-RemyMultilingualNeural)"
       }
+    },
+    {
+      "video_id": "20261211-zero-trust",
+      "mode": "concept",
+      "topic": "Architecture Zero Trust et fin des mots de passe",
+      "title": "Pourquoi ton mot de passe ne protège plus rien ! #Shorts",
+      "version": 1,
+      "status": "pending_approval",
+      "created_at": "2026-12-11T07:22:09.608780+00:00",
+      "updated_at": "2026-12-11T07:27:39.693376+00:00",
+      "topic_id": "zero-trust",
+      "stats": {
+        "duration_sec": 46.67,
+        "size_mb": 2.09,
+        "frames": 1400,
+        "elapsed_sec": 43.9,
+        "tts_engine": "edge-tts (fr-FR-RemyMultilingualNeural)",
+        "qa_sheet_path": "/home/circleci/project/output/qa_sheet.jpg"
+      },
+      "qa": {
+        "passed": true,
+        "score": 8,
+        "auto_retried": false,
+        "auto_fixed": [],
+        "blocking": [],
+        "warnings": [
+          "s01 : le kicker affiché est « 1 L'essentiel » au lieu de « CYBERSÉCURITÉ » dans le manifeste.",
+          "s03 : la requête dans la barre de recherche se termine par « ... » (« Architecture Zero Trust... ») bien qu'il reste de la place.",
+          "s06 : dans le sous-titre en bas, le mot-outil « les » (« peut complexifier les ») est mis en emphase orange.",
+          "s07 : le logo Google « G » au centre est peu spécifique par rapport au conseil de double authentification / audit d'accès."
+        ],
+        "mean_volume_db": -17.5
+      }
     }
   ]
 }
