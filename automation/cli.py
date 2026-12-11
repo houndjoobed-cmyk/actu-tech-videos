@@ -10,10 +10,20 @@ import pathlib
 from typing import Any
 
 from automation.publish import format_publish_report_html, publish_all
-from automation.render_pipeline import render_video
+from automation.qa_gate import (
+    audit_contact_sheet_vision,
+    audit_media_metrics,
+    audit_storyboard_rules,
+)
+from automation.render_pipeline import _find_ffmpeg, render_video
 from automation.schema import VideoStoryboard
 from automation.storyboard_gen import generate_storyboard, revise_storyboard
-from automation.telegram_bot import download_file, send_message, send_video_for_approval
+from automation.telegram_bot import (
+    TelegramStepReporter,
+    download_file,
+    send_message,
+    send_video_for_approval,
+)
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parent.parent
 BRAND_PATH = REPO_ROOT / "config" / "brand.json"
@@ -71,44 +81,186 @@ def _upsert_history(
             existing.update(extra)
 
 
+def _format_rules_detail(rules_res: dict[str, Any]) -> str:
+    n_fix = len(rules_res.get("auto_fixed") or [])
+    n_warn = len(rules_res.get("warnings") or [])
+    n_blk = len(rules_res.get("blocking") or [])
+    if n_blk:
+        return f"{n_blk} alerte(s), {n_fix} correction(s)"
+    if n_fix and n_warn:
+        return f"{n_fix} correction(s) auto, {n_warn} remarque(s)"
+    if n_fix:
+        return f"{n_fix} correction(s) auto appliquée(s)"
+    if n_warn:
+        return f"OK ({n_warn} remarque)"
+    return "OK — aucune anomalie"
+
+
+def _render_with_qa_loop(
+    storyboard: VideoStoryboard,
+    brand: dict[str, Any],
+    sb_path: pathlib.Path,
+    mp4_path: pathlib.Path,
+    reporter: TelegramStepReporter,
+) -> tuple[VideoStoryboard, dict[str, Any], dict[str, Any]]:
+    """Run deterministic rules QA, audio+video rendering, media+Vision QA, and at most 1 auto-fix."""
+    reporter.update("rules_qa", "running", "Vérification cohérence & données…")
+    rules_res = audit_storyboard_rules(storyboard, brand)
+    sb_path.write_text(storyboard.model_dump_json(indent=2) + "\n", encoding="utf-8")
+    reporter.update(
+        "rules_qa",
+        "warn" if rules_res["blocking"] else "done",
+        _format_rules_detail(rules_res),
+    )
+
+    def _on_render_progress(stage: str, detail: str) -> None:
+        if stage == "audio_start":
+            reporter.update("audio", "running", detail)
+        elif stage == "audio_done":
+            reporter.update("audio", "done", detail)
+        elif stage == "render_start":
+            reporter.update("render", "running", detail)
+        elif stage == "render_done":
+            reporter.update("render", "done", detail)
+
+    stats = render_video(storyboard, brand, WORK_DIR, mp4_path, on_progress=_on_render_progress)
+
+    reporter.update("vision_qa", "running", "Analyse planche scènes & audio…")
+    ffmpeg_bin = _find_ffmpeg()
+    media_qa = audit_media_metrics(mp4_path, stats, ffmpeg_bin)
+    qa_sheet = pathlib.Path(stats.get("qa_sheet_path") or (mp4_path.parent / "qa_sheet.jpg"))
+    vision_qa = audit_contact_sheet_vision(qa_sheet, storyboard)
+
+    combined_blocking = list(rules_res["blocking"]) + list(media_qa["blocking"]) + list(vision_qa["blocking_issues"])
+    combined_warnings = list(rules_res["warnings"]) + list(media_qa["warnings"]) + list(vision_qa["minor_notes"])
+    score = vision_qa.get("score")
+    auto_retried = False
+
+    if (not vision_qa["passed"] or not media_qa["passed"] or rules_res["blocking"]) and combined_blocking:
+        issue_summary = "; ".join(combined_blocking)[:110]
+        reporter.update("vision_qa", "warn", f"{len(combined_blocking)} anomalie(s) : {issue_summary}")
+        reporter.add_step_after(
+            "vision_qa",
+            "qa_fix",
+            "Auto-correction & 2ᵉ rendu",
+            status="running",
+            detail="Correction ciblée en cours…",
+        )
+        fix_prompt = vision_qa.get("fix_instructions") or "\n".join(combined_blocking)
+        if media_qa["blocking"]:
+            fix_prompt = f"{fix_prompt}\nProblèmes techniques : {', '.join(media_qa['blocking'])}".strip()
+
+        try:
+            storyboard, _ = revise_storyboard(
+                storyboard=storyboard,
+                feedback_text=fix_prompt,
+                brand=brand,
+                qa_mode=True,
+            )
+            auto_retried = True
+            rules_res_2 = audit_storyboard_rules(storyboard, brand)
+            sb_path.write_text(storyboard.model_dump_json(indent=2) + "\n", encoding="utf-8")
+            stats = render_video(storyboard, brand, WORK_DIR, mp4_path)
+            media_qa_2 = audit_media_metrics(mp4_path, stats, ffmpeg_bin)
+            qa_sheet_2 = pathlib.Path(stats.get("qa_sheet_path") or (mp4_path.parent / "qa_sheet.jpg"))
+            vision_qa_2 = audit_contact_sheet_vision(qa_sheet_2, storyboard)
+
+            combined_blocking = (
+                list(rules_res_2["blocking"]) + list(media_qa_2["blocking"]) + list(vision_qa_2["blocking_issues"])
+            )
+            combined_warnings = (
+                list(rules_res_2["warnings"]) + list(media_qa_2["warnings"]) + list(vision_qa_2["minor_notes"])
+            )
+            score = vision_qa_2.get("score")
+            score_txt = f" ({score}/10)" if score is not None else ""
+            if combined_blocking:
+                reporter.update("qa_fix", "warn", f"2ᵉ rendu OK{score_txt}, {len(combined_blocking)} alerte restante")
+            else:
+                reporter.update("qa_fix", "done", f"Corrigé & validé{score_txt} ({stats['duration_sec']}s)")
+        except Exception as exc:
+            reporter.update("qa_fix", "warn", f"Auto-fix ignoré ({str(exc)[:60]})")
+    else:
+        db_txt = f", {media_qa['mean_volume_db']:.1f} dB" if media_qa.get("mean_volume_db") is not None else ""
+        if vision_qa.get("available"):
+            score_txt = f"{score}/10" if score is not None else "OK"
+            reporter.update("vision_qa", "done", f"Validé {score_txt}{db_txt}")
+        else:
+            reporter.update("vision_qa", "warn", f"Audio OK{db_txt} (Vision indisponible)")
+
+    qa_summary = {
+        "passed": len(combined_blocking) == 0,
+        "score": score,
+        "auto_retried": auto_retried,
+        "auto_fixed": rules_res.get("auto_fixed") or [],
+        "blocking": combined_blocking,
+        "warnings": combined_warnings,
+        "mean_volume_db": media_qa.get("mean_volume_db"),
+    }
+    return storyboard, stats, qa_summary
+
+
 def cmd_generate(args: argparse.Namespace) -> None:
     brand = _load_json(BRAND_PATH, {})
     topics_cfg = _load_json(TOPICS_PATH, {"priority_queue": [], "concept_bank": []})
     history = _load_json(HISTORY_PATH, {"videos": []})
 
-    storyboard, topic_id = generate_storyboard(
-        mode=args.mode,
-        brand=brand,
-        topics_cfg=topics_cfg,
-        history=history,
-        topic_override=args.topic or None,
-    )
+    reporter = TelegramStepReporter(mode=args.mode, action="generate", topic_hint=args.topic)
+    reporter.start("storyboard", "Recherche sujet & écriture JSON…")
 
-    OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
-    sb_path = OUTPUT_DIR / "storyboard.json"
-    mp4_path = OUTPUT_DIR / "video.mp4"
-    meta_path = OUTPUT_DIR / "meta.json"
+    try:
+        storyboard, topic_id = generate_storyboard(
+            mode=args.mode,
+            brand=brand,
+            topics_cfg=topics_cfg,
+            history=history,
+            topic_override=args.topic or None,
+        )
+        reporter.set_topic(storyboard.topic)
+        reporter.update("storyboard", "done", f"{storyboard.topic} ({len(storyboard.scenes)} scènes)")
 
-    sb_path.write_text(storyboard.model_dump_json(indent=2) + "\n", encoding="utf-8")
-    stats = render_video(storyboard, brand, WORK_DIR, mp4_path)
+        OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
+        sb_path = OUTPUT_DIR / "storyboard.json"
+        mp4_path = OUTPUT_DIR / "video.mp4"
+        meta_path = OUTPUT_DIR / "meta.json"
 
-    meta = {
-        "video_id": storyboard.video_id,
-        "release_tag": f"video-{storyboard.video_id}",
-        "title": storyboard.social.title,
-        "mode": storyboard.mode,
-        "version": storyboard.version,
-        "stats": stats,
-    }
-    _save_json(meta_path, meta)
+        storyboard, stats, qa_summary = _render_with_qa_loop(
+            storyboard=storyboard,
+            brand=brand,
+            sb_path=sb_path,
+            mp4_path=mp4_path,
+            reporter=reporter,
+        )
 
-    _upsert_history(history, storyboard, status="pending_approval", topic_id=topic_id, extra={"stats": stats})
-    _save_json(HISTORY_PATH, history)
+        reporter.update("publish_bot", "running", "Upload GitHub Releases & envoi…")
+        meta = {
+            "video_id": storyboard.video_id,
+            "release_tag": f"video-{storyboard.video_id}",
+            "title": storyboard.social.title,
+            "mode": storyboard.mode,
+            "version": storyboard.version,
+            "stats": stats,
+            "qa": qa_summary,
+            "telegram_reporter_state": reporter.to_dict(),
+        }
+        _save_json(meta_path, meta)
 
-    if args.send_telegram:
-        send_video_for_approval(mp4_path, storyboard, render_stats=stats)
+        _upsert_history(
+            history,
+            storyboard,
+            status="pending_approval",
+            topic_id=topic_id,
+            extra={"stats": stats, "qa": qa_summary},
+        )
+        _save_json(HISTORY_PATH, history)
 
-    print(json.dumps(meta, ensure_ascii=False))
+        if args.send_telegram:
+            send_video_for_approval(mp4_path, storyboard, render_stats=stats, qa_report=qa_summary)
+            reporter.update("publish_bot", "done", "Vidéo prête et envoyée ci-dessous")
+
+        print(json.dumps(meta, ensure_ascii=False))
+    except Exception as exc:
+        reporter.mark_active_error(str(exc))
+        raise
 
 
 def cmd_notify(args: argparse.Namespace) -> None:
@@ -118,8 +270,22 @@ def cmd_notify(args: argparse.Namespace) -> None:
     storyboard = VideoStoryboard.model_validate_json(sb_path.read_text(encoding="utf-8"))
     meta = _load_json(meta_path, {})
     stats = meta.get("stats")
+    qa_report = meta.get("qa")
     fb_applied = args.feedback_applied or meta.get("feedback_applied") or None
-    send_video_for_approval(mp4_path, storyboard, render_stats=stats, feedback_applied=fb_applied)
+
+    send_video_for_approval(
+        mp4_path,
+        storyboard,
+        render_stats=stats,
+        feedback_applied=fb_applied,
+        qa_report=qa_report,
+    )
+
+    rep_state = meta.get("telegram_reporter_state")
+    if isinstance(rep_state, dict):
+        reporter = TelegramStepReporter.from_state(rep_state)
+        reporter.update("publish_bot", "done", "Archivé & vidéo envoyée ci-dessous")
+
     print(f"Telegram notification sent for {storyboard.video_id}")
 
 
@@ -130,44 +296,67 @@ def cmd_revise(args: argparse.Namespace) -> None:
     mp4_path = pathlib.Path(args.video)
     storyboard = VideoStoryboard.model_validate_json(sb_path.read_text(encoding="utf-8"))
 
-    voice_path: pathlib.Path | None = None
-    if args.voice_file_id:
-        voice_path = OUTPUT_DIR / "feedback_voice.ogg"
-        download_file(args.voice_file_id, voice_path)
+    reporter = TelegramStepReporter(mode=storyboard.mode, action="revise", topic_hint=storyboard.topic)
+    reporter.start("storyboard", "Lecture du retour & réécriture JSON…")
 
-    updated_sb, effective_feedback = revise_storyboard(
-        storyboard=storyboard,
-        feedback_text=args.feedback_text or "",
-        brand=brand,
-        voice_audio_path=voice_path,
-    )
+    try:
+        voice_path: pathlib.Path | None = None
+        if args.voice_file_id:
+            voice_path = OUTPUT_DIR / "feedback_voice.ogg"
+            download_file(args.voice_file_id, voice_path)
 
-    sb_path.write_text(updated_sb.model_dump_json(indent=2) + "\n", encoding="utf-8")
-    stats = render_video(updated_sb, brand, WORK_DIR, mp4_path)
+        updated_sb, effective_feedback = revise_storyboard(
+            storyboard=storyboard,
+            feedback_text=args.feedback_text or "",
+            brand=brand,
+            voice_audio_path=voice_path,
+        )
+        reporter.update("storyboard", "done", f"v{updated_sb.version} prête ({len(updated_sb.scenes)} scènes)")
 
-    meta = {
-        "video_id": updated_sb.video_id,
-        "release_tag": f"video-{updated_sb.video_id}",
-        "title": updated_sb.social.title,
-        "mode": updated_sb.mode,
-        "version": updated_sb.version,
-        "stats": stats,
-        "feedback_applied": effective_feedback,
-    }
-    _save_json(OUTPUT_DIR / "meta.json", meta)
+        updated_sb, stats, qa_summary = _render_with_qa_loop(
+            storyboard=updated_sb,
+            brand=brand,
+            sb_path=sb_path,
+            mp4_path=mp4_path,
+            reporter=reporter,
+        )
 
-    _upsert_history(
-        history,
-        updated_sb,
-        status="pending_approval",
-        extra={"stats": stats, "last_feedback": effective_feedback},
-    )
-    _save_json(HISTORY_PATH, history)
+        reporter.update("publish_bot", "running", "Upload GitHub Releases & envoi…")
+        meta = {
+            "video_id": updated_sb.video_id,
+            "release_tag": f"video-{updated_sb.video_id}",
+            "title": updated_sb.social.title,
+            "mode": updated_sb.mode,
+            "version": updated_sb.version,
+            "stats": stats,
+            "qa": qa_summary,
+            "feedback_applied": effective_feedback,
+            "telegram_reporter_state": reporter.to_dict(),
+        }
+        _save_json(OUTPUT_DIR / "meta.json", meta)
 
-    if args.send_telegram:
-        send_video_for_approval(mp4_path, updated_sb, render_stats=stats, feedback_applied=effective_feedback)
+        _upsert_history(
+            history,
+            updated_sb,
+            status="pending_approval",
+            extra={"stats": stats, "qa": qa_summary, "last_feedback": effective_feedback},
+        )
+        _save_json(HISTORY_PATH, history)
 
-    print(json.dumps(meta, ensure_ascii=False))
+        if args.send_telegram:
+            send_video_for_approval(
+                mp4_path,
+                updated_sb,
+                render_stats=stats,
+                feedback_applied=effective_feedback,
+                qa_report=qa_summary,
+            )
+            reporter.update("publish_bot", "done", f"v{updated_sb.version} envoyée ci-dessous")
+
+        print(json.dumps(meta, ensure_ascii=False))
+    except Exception as exc:
+        reporter.mark_active_error(str(exc))
+        raise
 
 
 def cmd_publish(args: argparse.Namespace) -> None:
@@ -210,6 +399,8 @@ def cmd_render_local(args: argparse.Namespace) -> None:
     sb_path = pathlib.Path(args.storyboard)
     out_mp4 = pathlib.Path(args.out)
     storyboard = VideoStoryboard.model_validate_json(sb_path.read_text(encoding="utf-8"))
+    rules_res = audit_storyboard_rules(storyboard, brand)
+    print(json.dumps({"rules_qa": rules_res}, ensure_ascii=False))
     stats = render_video(storyboard, brand, WORK_DIR, out_mp4)
     print(json.dumps(stats, ensure_ascii=False))
 

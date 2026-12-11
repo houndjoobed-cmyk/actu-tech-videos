@@ -127,7 +127,12 @@ class VideoStoryboard(BaseModel):
         return self
 
 
-def build_outro_scene(scene_id: str, brand: dict[str, Any]) -> SceneSpec:
+def build_outro_scene(
+    scene_id: str,
+    brand: dict[str, Any],
+    mode: str = "concept",
+    formal: bool | None = None,
+) -> SceneSpec:
     """Create the standardized brand outro scene from config/brand.json."""
     line1 = str(brand.get("outro_line_1", "ACTU TECH")).upper()
     line2 = str(brand.get("outro_line_2", "IA & CYBERSÉCURITÉ")).upper()
@@ -135,11 +140,19 @@ def build_outro_scene(scene_id: str, brand: dict[str, Any]) -> SceneSpec:
     cta = str(brand.get("outro_cta", "S'ABONNER")).upper()
     mascot_label = str(brand.get("outro_mascot_label", "IA"))[:3]
 
+    use_formal = formal if formal is not None else (mode == "news")
+    if use_formal:
+        spoken = "Abonnez-vous à Actu Tech, IA & Cybersécurité, pour ne rien rater chaque jour."
+        emphasis = "abonnez-vous."
+    else:
+        spoken = "Abonne-toi à Actu Tech, IA & Cybersécurité, pour ne rien rater chaque jour."
+        emphasis = "abonne-toi."
+
     return SceneSpec(
         id=scene_id,
         type="outro",
-        tts="Abonne-toi à Actu Tech, IA & Cybersécurité, pour ne rien rater chaque jour.",
-        display="Abonne-toi à Actu Tech, IA & Cybersécurité, pour ne rien rater chaque jour.",
+        tts=spoken,
+        display=spoken,
         kicker="",
         title_lines=[[(line1, "white")], [(line2, "white")]],
         data={
@@ -148,5 +161,6 @@ def build_outro_scene(scene_id: str, brand: dict[str, Any]) -> SceneSpec:
             "tagline": tagline,
             "cta": cta,
             "mascot_label": mascot_label,
+            "emphasis_word": emphasis,
         },
     )

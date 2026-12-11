@@ -13,7 +13,7 @@ import shutil
 import subprocess
 import sys
 import time
-from typing import Any
+from typing import Any, Callable
 
 import cv2
 import numpy as np
@@ -30,7 +30,7 @@ import engine as E  # noqa: E402
 from automation.schema import SceneSpec, VideoStoryboard  # noqa: E402
 
 SR = 44100
-PAD_IN = 0.08
+PAD_IN = 0.18
 PAD_OUT = 0.14
 
 COLOR_MAP: dict[str, tuple[int, int, int]] = {
@@ -172,6 +172,73 @@ _PIPER_PHONETICS: list[tuple[re.Pattern[str], str]] = [
     (re.compile(r"\bprompts\b", re.IGNORECASE), "pronptes"),
     (re.compile(r"\bprompt\b", re.IGNORECASE), "pronpte"),
 ]
+
+
+def _phonetize_for_edge(text: str) -> str:
+    """Fix French Edge TTS pronunciation for tech/cyber acronyms & English loanwords (audio only)."""
+    out = text
+
+    def _cve_repl(m: re.Match[str]) -> str:
+        year = m.group(1)
+        num = m.group(2)
+        if len(num) >= 5:
+            mid = len(num) - 3
+            num_spoken = f"{num[:mid]} {num[mid:]}"
+        else:
+            num_spoken = num
+        return f"C V E {year}, {num_spoken}"
+
+    out = re.sub(r"\bCVE[-\s](\d{4})[-\s](\d+)\b", _cve_repl, out, flags=re.IGNORECASE)
+    out = out.replace(" & ", " et ")
+
+    replacements: list[tuple[re.Pattern[str], str]] = [
+        (re.compile(r"\bcybersécurité\b", re.IGNORECASE), "sibère-sécurité"),
+        (re.compile(r"\bcyberattaques?\b", re.IGNORECASE), "sibère-attaque"),
+        (re.compile(r"\bcyber\b", re.IGNORECASE), "sibère"),
+        (re.compile(r"\bGitHub\b", re.IGNORECASE), "Guite-Heub"),
+        (re.compile(r"\bGitLab\b", re.IGNORECASE), "Guite-Lab"),
+        (re.compile(r"\bBitbucket\b", re.IGNORECASE), "Bite-beukète"),
+        (re.compile(r"\bGit\b", re.IGNORECASE), "Guite"),
+        (re.compile(r"\bCommits?\b", re.IGNORECASE), "Commite"),
+        (re.compile(r"\bREADME\b", re.IGNORECASE), "Ridmi"),
+        (re.compile(r"\bPull Requests?\b", re.IGNORECASE), "Poul Récoueste"),
+        (re.compile(r"\bout-of-band\b", re.IGNORECASE), "aoute of bande"),
+        (re.compile(r"\bIIS\b"), "I I S"),
+        (re.compile(r"\bAPI\b"), "A P I"),
+        (re.compile(r"\bRCE\b"), "R C E"),
+        (re.compile(r"\bCVSS\b"), "C V S S"),
+        (re.compile(r"\b2FA\b", re.IGNORECASE), "double authentification"),
+        (re.compile(r"\bCLI\b"), "C L I"),
+        (re.compile(r"\bLLM\b"), "L L M"),
+        (re.compile(r"\bSQL\b"), "S Q L"),
+        (re.compile(r"\bSSH\b"), "S S H"),
+        (re.compile(r"\bVPN\b"), "V P N"),
+        (re.compile(r"\bDNS\b"), "D N S"),
+        (re.compile(r"\bTLS\b"), "T L S"),
+        (re.compile(r"\bSSL\b"), "S S L"),
+        (re.compile(r"\bGPU\b"), "G P U"),
+        (re.compile(r"\bCPU\b"), "C P U"),
+        (re.compile(r"\bSDK\b"), "S D K"),
+        (re.compile(r"\bMCP\b"), "M C P"),
+        (re.compile(r"\bDocker\b", re.IGNORECASE), "Dokère"),
+        (re.compile(r"\bKubernetes\b", re.IGNORECASE), "Koubèrnétèsse"),
+        (re.compile(r"\bVercel\b", re.IGNORECASE), "Vèrcèle"),
+        (re.compile(r"\bAnthropic\b", re.IGNORECASE), "Antropike"),
+        (re.compile(r"\bOpenAI\b", re.IGNORECASE), "Opène É Aïe"),
+        (re.compile(r"\bChatGPT\b", re.IGNORECASE), "Tchatte G P T"),
+        (re.compile(r"\bDevOps\b", re.IGNORECASE), "Dévopse"),
+        (re.compile(r"\bSaaS\b", re.IGNORECASE), "Sasse"),
+        (re.compile(r"\bRAG\b"), "Rague"),
+        (re.compile(r"\bphishing\b", re.IGNORECASE), "fichingue"),
+        (re.compile(r"\bransomware\b", re.IGNORECASE), "ransomouère"),
+        (re.compile(r"\btokens?\b", re.IGNORECASE), "tokène"),
+        (re.compile(r"\bprompts?\b", re.IGNORECASE), "promte"),
+        (re.compile(r"\bbenchmarks?\b", re.IGNORECASE), "bèntchemark"),
+        (re.compile(r"\bframeworks?\b", re.IGNORECASE), "fréme-oueurke"),
+    ]
+    for pat, repl in replacements:
+        out = pat.sub(repl, out)
+    return out
 
 
 def _phonetize_for_piper(text: str) -> str:
@@ -356,7 +423,7 @@ def synthesize_tts(
         if not engine_used and not edge_disabled:
             try:
                 dur, s0, s1 = _synthesize_edge_scene(
-                    text=scene.display,
+                    text=_phonetize_for_edge(scene.display),
                     voice=edge_voice,
                     rate=edge_rate,
                     pitch=edge_pitch,
@@ -1334,21 +1401,63 @@ def _find_ffprobe() -> str:
     return shutil.which("ffprobe") or r"C:\Users\HOUNDJO\.gemini\antigravity\bin\ffprobe.exe"
 
 
+def _build_full_qa_sheet(
+    timeline: list[dict[str, Any]],
+    frame_at: Callable[[float], np.ndarray],
+    dest_path: pathlib.Path,
+) -> pathlib.Path:
+    """Render a 4-column grid containing 1 labeled high-res tile per scene for Vision QA."""
+    from PIL import Image, ImageFont
+
+    tiles: list[np.ndarray] = []
+    font = ImageFont.load_default()
+    for sc in timeline:
+        gt = sc["start"] + min(sc["D"] - 0.35, max(0.8, sc["D"] * 0.72))
+        tile = cv2.resize(frame_at(gt), (360, 640), interpolation=cv2.INTER_AREA)
+        pil_t = Image.fromarray(tile)
+        draw = ImageDraw.Draw(pil_t)
+        badge = f"{sc['id']} • {sc['scene'].type}"
+        draw.rectangle([8, 8, 172, 30], fill=(18, 18, 18))
+        draw.text((14, 13), badge[:22], font=font, fill=(255, 240, 210))
+        tiles.append(np.array(pil_t))
+
+    cols = 4
+    rows = max(1, math.ceil(len(tiles) / cols))
+    grid = np.full((rows * 640, cols * 360, 3), 24, dtype=np.uint8)
+    for idx, tile in enumerate(tiles):
+        r = idx // cols
+        c = idx % cols
+        grid[r * 640 : (r + 1) * 640, c * 360 : (c + 1) * 360] = tile
+
+    cv2.imwrite(str(dest_path), grid[:, :, ::-1], [cv2.IMWRITE_JPEG_QUALITY, 88])
+    return dest_path
+
+
 def render_video(
     storyboard: VideoStoryboard,
     brand: dict[str, Any],
     work_dir: pathlib.Path,
     output_mp4: pathlib.Path,
     tts_dir: pathlib.Path | None = None,
+    on_progress: Callable[[str, str], None] | None = None,
 ) -> dict[str, Any]:
     """Full end-to-end TTS, animation rendering, audio mixing, and MP4 encoding."""
     work_dir.mkdir(parents=True, exist_ok=True)
     output_mp4.parent.mkdir(parents=True, exist_ok=True)
 
     t_start = time.time()
+    if on_progress:
+        on_progress("audio_start", "Synthèse voix off française…")
     info = synthesize_tts(storyboard, work_dir, brand=brand, tts_dir=tts_dir)
     engines = {str(v.get("engine", "piper")) for v in info.values()}
-    edge_voice = (os.environ.get("EDGE_TTS_VOICE") or brand.get("tts", {}).get("edge_voice") or "fr-FR-RemyMultilingualNeural").strip()
+    edge_mode_key = "edge_voice_news" if storyboard.mode == "news" else "edge_voice_concept"
+    default_edge = "fr-FR-HenriNeural" if storyboard.mode == "news" else "fr-FR-RemyMultilingualNeural"
+    edge_voice = (
+        os.environ.get("EDGE_TTS_VOICE")
+        or brand.get("tts", {}).get(edge_mode_key)
+        or brand.get("tts", {}).get("edge_voice")
+        or default_edge
+    ).strip()
     if engines == {"elevenlabs"}:
         tts_engine_label = "elevenlabs (flash_v2_5)"
     elif engines == {"edge"}:
@@ -1394,8 +1503,11 @@ def render_video(
         )
 
     mix_path = mix_audio(timeline, scene_events, total_dur, work_dir, mode=storyboard.mode)
+    if on_progress:
+        on_progress("audio_done", f"{tts_engine_label} + SFX + musique")
+        on_progress("render_start", f"Encodage {len(timeline)} scènes ({round(total_dur, 1)}s)…")
 
-    # Save 4-panel preview contact sheet for quick visual verification
+    # Save 4-panel preview contact sheet + full-coverage QA sheet
     sheet_indices = sorted({0, min(2, len(timeline) - 1), min(len(timeline) // 2, len(timeline) - 1), len(timeline) - 1})
     sheet_imgs = []
     for idx in sheet_indices:
@@ -1405,6 +1517,8 @@ def render_video(
     if sheet_imgs:
         sheet_path = output_mp4.parent / "preview_sheet.png"
         cv2.imwrite(str(sheet_path), np.hstack(sheet_imgs)[:, :, ::-1])
+
+    qa_sheet_path = _build_full_qa_sheet(timeline, frame_at, output_mp4.parent / "qa_sheet.jpg")
 
     ffmpeg_bin = _find_ffmpeg()
     silent_mp4 = work_dir / "silent.mp4"
@@ -1481,10 +1595,14 @@ def render_video(
         check=True,
     )
     fmt_info = json.loads(probe.stdout).get("format", {})
-    return {
+    stats_out = {
         "duration_sec": round(float(fmt_info.get("duration", total_dur)), 2),
         "size_mb": round(int(fmt_info.get("size", output_mp4.stat().st_size)) / (1024 * 1024), 2),
         "frames": n_frames,
         "elapsed_sec": round(time.time() - t_start, 1),
         "tts_engine": tts_engine_label,
+        "qa_sheet_path": str(qa_sheet_path),
     }
+    if on_progress:
+        on_progress("render_done", f"{stats_out['duration_sec']}s • {stats_out['size_mb']} Mo")
+    return stats_out

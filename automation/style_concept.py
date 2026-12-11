@@ -406,29 +406,138 @@ def _render_stat_card(val_str: str, label: str, footer: str, badge: str) -> np.n
     return np.array(card)
 
 
-def _render_bars_card(items: list[dict[str, Any]]) -> np.ndarray:
+def _render_bars_card(
+    items: list[dict[str, Any]],
+    progress: float = 1.0,
+    badge_text: str = "",
+) -> np.ndarray:
     visible = items[:4]
     cw = 608
-    ch = max(130, len(visible) * 78 + 44)
+    extra_top = 48 if badge_text else 0
+    ch = max(160, extra_top + len(visible) * 86 + 44)
     card, px, py = _draw_soft_card(cw, ch, radius=24, fill=WHITE, shadow_alpha=32, blur=14, pad=22)
     d = ImageDraw.Draw(card)
-    fl = load_font("inter", 22, 700)
-    fs = load_font("inter", 18, 500)
-    y = py + 28
+    y = py + 26
+    if badge_text:
+        fb = load_font("inter", 17, 700)
+        b_clean = _smart_truncate(badge_text, 24).upper()
+        bw = int(d.textlength(b_clean, font=fb)) + 28
+        d.rounded_rectangle([px + 28, y - 4, px + 28 + bw, y + 26], radius=13, fill=(*SAGE_BG, 255))
+        d.text((px + 42, y + 1), b_clean, font=fb, fill=(*SAGE_INK, 255))
+        y += 46
+
+    fl = load_font("inter", 22, 800)
+    fs = load_font("inter", 21, 700)
     pal = [TERRACOTTA, BLUE_ACC, SAGE_INK, MUTED]
+    n = max(1, len(visible))
     for i, item in enumerate(visible):
         lbl = _smart_truncate(str(item.get("label") or item.get("title") or f"Option {i + 1}"), 24)
-        sub = _smart_truncate(str(item.get("sub") or item.get("subtitle") or ""), 34)
-        frac = _clamp(float(item.get("fraction", 0.7)), 0.15, 1.0)
-        col = pal[i % len(pal)]
+        sub = _smart_truncate(str(item.get("sub") or item.get("subtitle") or ""), 18)
+        frac = _clamp(float(item.get("fraction", 0.7)), 0.10, 1.0)
+        is_hl = bool(item.get("highlight", i == 0))
+        col = TERRACOTTA if is_hl else pal[(i + 1) % len(pal)]
+        local_p = _ease_out_cubic((progress * n - i * 0.55) / max(0.45, n - (n - 1) * 0.55))
+        cur_frac = frac * max(0.08, local_p)
         d.text((px + 28, y), lbl, font=fl, fill=(*INK, 255))
         if sub:
             sw = d.textlength(sub, font=fs)
-            d.text((px + cw - 28 - sw, y + 3), sub, font=fs, fill=(*MUTED, 255))
-        d.rounded_rectangle([px + 28, y + 36, px + cw - 28, y + 54], radius=9, fill=(236, 230, 222, 255))
-        bar_w = int((cw - 56) * frac)
-        d.rounded_rectangle([px + 28, y + 36, px + 28 + bar_w, y + 54], radius=9, fill=(*col, 255))
-        y += 78
+            d.text((px + cw - 28 - sw, y + 1), sub, font=fs, fill=(*(TERRACOTTA if is_hl else MUTED), 255))
+        d.rounded_rectangle([px + 28, y + 36, px + cw - 28, y + 56], radius=10, fill=(236, 230, 222, 255))
+        bar_w = max(18, int((cw - 56) * cur_frac))
+        d.rounded_rectangle([px + 28, y + 36, px + 28 + bar_w, y + 56], radius=10, fill=(*col, 255))
+        y += 86
+    return np.array(card)
+
+
+def _render_level_step_card(
+    title: str,
+    subtitle: str,
+    icon_path: pathlib.Path | None,
+    accent: tuple[int, int, int],
+    fraction: float,
+    fallback_glyph: str = "1",
+) -> np.ndarray:
+    cw, ch = 608, 126
+    card, px, py = _draw_soft_card(cw, ch, radius=20, fill=WHITE, shadow_alpha=28, blur=12, pad=20)
+    d = ImageDraw.Draw(card)
+    bg_tint = (
+        min(255, int(accent[0] * 0.16 + 218)),
+        min(255, int(accent[1] * 0.16 + 218)),
+        min(255, int(accent[2] * 0.16 + 218)),
+    )
+    d.rounded_rectangle([px + 20, py + 24, px + 90, py + 94], radius=18, fill=(*bg_tint, 255))
+    pasted = False
+    if icon_path and icon_path.is_file():
+        try:
+            ico = Image.open(icon_path).convert("RGBA").resize((40, 40), Image.LANCZOS)
+            card.paste(ico, (px + 35, py + 39), ico)
+            pasted = True
+        except Exception:
+            pasted = False
+    if not pasted:
+        fb = load_font("inter", 26, 800)
+        bw = d.textlength(fallback_glyph, font=fb)
+        d.text((px + 55 - bw / 2, py + 43), fallback_glyph, font=fb, fill=(*accent, 255))
+
+    t_clean = _smart_truncate(title, 34)
+    ft = load_font("inter", _fit_size(t_clean, 24, 340, 800, 18), 800)
+    d.text((px + 110, py + 20), t_clean, font=ft, fill=(*INK, 255))
+    pct_txt = f"{int(round(_clamp(fraction, 0.1, 1.0) * 100))} %"
+    fp = load_font("inter", 20, 700)
+    pw = d.textlength(pct_txt, font=fp)
+    d.text((px + cw - 24 - pw, py + 22), pct_txt, font=fp, fill=(*accent, 255))
+
+    if subtitle.strip():
+        fs = load_font("inter", 19, 500)
+        d.text((px + 110, py + 52), _smart_truncate(subtitle, 46), font=fs, fill=(*MUTED, 255))
+
+    bar_x0, bar_x1 = px + 110, px + cw - 24
+    bar_y = py + 86
+    d.rounded_rectangle([bar_x0, bar_y, bar_x1, bar_y + 12], radius=6, fill=(236, 230, 222, 255))
+    fill_w = max(20, int((bar_x1 - bar_x0) * _clamp(fraction, 0.12, 1.0)))
+    d.rounded_rectangle([bar_x0, bar_y, bar_x0 + fill_w, bar_y + 12], radius=6, fill=(*accent, 255))
+    return np.array(card)
+
+
+def _render_compare_pill_card(
+    is_good: bool,
+    label: str,
+    value_badge: str,
+    icon_path: pathlib.Path | None,
+) -> np.ndarray:
+    cw, ch = 608, 152
+    accent = SAGE_INK if is_good else TERRACOTTA
+    pill_bg = SAGE_BG if is_good else (248, 228, 222)
+    card, px, py = _draw_soft_card(cw, ch, radius=22, fill=WHITE, shadow_alpha=30, blur=13, pad=20)
+    d = ImageDraw.Draw(card)
+    d.rounded_rectangle([px + 20, py + 34, px + 96, py + 110], radius=20, fill=(*pill_bg, 255))
+    pasted = False
+    if icon_path and icon_path.is_file():
+        try:
+            ico = Image.open(icon_path).convert("RGBA").resize((42, 42), Image.LANCZOS)
+            card.paste(ico, (px + 37, py + 51), ico)
+            pasted = True
+        except Exception:
+            pasted = False
+    if not pasted:
+        sym = "✓" if is_good else "!"
+        fsym = load_font("inter", 30, 800)
+        sw = d.textlength(sym, font=fsym)
+        d.text((px + 58 - sw / 2, py + 52), sym, font=fsym, fill=(*accent, 255))
+
+    badge_clean = _smart_truncate(value_badge or ("PROTÉGÉ" if is_good else "RISQUE"), 18).upper()
+    fb = load_font("inter", 17, 800)
+    bw = int(d.textlength(badge_clean, font=fb)) + 24
+    d.rounded_rectangle([px + 116, py + 22, px + 116 + bw, py + 50], radius=14, fill=(*pill_bg, 255))
+    d.text((px + 128, py + 26), badge_clean, font=fb, fill=(*accent, 255))
+
+    lbl_clean = _smart_truncate(label, 68)
+    fl = load_font("inter", _fit_size(lbl_clean, 24, 462, 700, 18), 700)
+    lines = _wrap_text(d, lbl_clean, fl, 466)[:2]
+    ty = py + 62
+    for ln in lines:
+        d.text((px + 116, ty), ln, font=fl, fill=(*INK, 255))
+        ty += 30
     return np.array(card)
 
 
@@ -587,15 +696,16 @@ def build_concept_renderer(
     for idx, entry in enumerate(timeline):
         sc: SceneSpec = entry["scene"]
         sid = sc.id
-        events: list[tuple[float, str, float]] = [(0.03, "swoosh", 0.55), (0.10, "pop_soft", 0.48)]
+        dur = float(entry["D"])
+        events: list[tuple[float, str, float]] = [(0.02, "swoosh", 0.56)]
 
         if sc.type == "outro":
             outro_items = _render_outro_sprites(brand)
-            events = [(0.06, "ding", 0.68), (0.28, "ui_pop", 0.55)]
+            events = [(0.04, "ding", 0.68), (0.28, "ui_pop", 0.55), (0.65, "ui_click", 0.45)]
 
-            def draw_outro(fr: np.ndarray, t: float, dur: float, items=outro_items) -> None:
+            def draw_outro(fr: np.ndarray, t: float, d_dur: float, items=outro_items) -> None:
                 for i, (sp, cx, cy) in enumerate(items):
-                    u = _ease_out_cubic((t - i * 0.12) / 0.35)
+                    u = _ease_out_cubic((t - i * 0.14) / 0.35)
                     if u > 0.02:
                         _blit(fr, sp, cx, cy + (1.0 - u) * 18, scale=0.96 + 0.04 * u, alpha=u)
 
@@ -610,24 +720,32 @@ def build_concept_renderer(
         logo_path = logo_cache.get(slug) if slug else None
 
         elements: list[tuple[np.ndarray, float, float, float]] = []
-        typing_frames: list[tuple[float, np.ndarray]] | None = None
+        animated_frames: list[tuple[float, float, np.ndarray]] | None = None
 
         if sc.type == "hook":
             tile_sp = _make_logo_tile(logo_path, slug or sc.data.get("mascot_label") or "IA")
-            elements.append((tile_sp, W / 2, 430, 0.06))
-            badge_txt = _smart_truncate(str(sc.data.get("badge_text") or "EN 60 SECONDES"), 26)
+            elements.append((tile_sp, W / 2, 415, 0.10))
+            badge_txt = _smart_truncate(str(sc.data.get("badge_text") or "EN 60 SECONDES"), 24)
             bcard, px, py = _draw_soft_card(300, 56, radius=28, fill=WHITE, shadow_alpha=26, blur=10, pad=16)
             bd = ImageDraw.Draw(bcard)
             fb = load_font("inter", 21, 700)
             bd.text((px + (300 - bd.textlength(badge_txt, font=fb)) / 2, py + 14), badge_txt, font=fb, fill=(*TERRACOTTA, 255))
-            elements.append((np.array(bcard), W / 2, 575, 0.22))
-            events.extend([(0.08, "ui_pop", 0.62), (0.24, "ding", 0.55)])
+            elements.append((np.array(bcard), W / 2, 558, 0.28))
 
-        elif sc.type in ("cards4", "levels"):
+            sub_card_txt = _smart_truncate(str(sc.data.get("hook_sub") or storyboard.topic), 64)
+            ico_hook = get_icon(_pick_icon_slug(str(sc.data.get("icon") or ""), sub_card_txt, ""), BLUE_HEX)
+            ctx_sp = _render_ui_row_card(sub_card_txt, "", ico_hook, BLUE_ACC, fallback_glyph="•")
+            t_ctx = min(max(0.85, dur * 0.36), max(0.95, dur - 1.4))
+            elements.append((ctx_sp, W / 2, 710, t_ctx))
+            events.extend([(0.12, "ui_pop", 0.65), (0.30, "ding", 0.56), (t_ctx, "ui_click", 0.52)])
+
+        elif sc.type == "cards4":
             raw_items = sc.data.get("items") or []
             accents = [(TERRACOTTA, TERRACOTTA_HEX), (BLUE_ACC, BLUE_HEX), (SAGE_INK, SAGE_HEX), (MUTED, MUTED_HEX)]
-            start_y = 430 if len(raw_items) <= 3 else 400
-            step_y = 148 if len(raw_items) <= 3 else 134
+            n_items = max(1, min(4, len(raw_items)))
+            start_y = 430 if n_items <= 3 else 402
+            step_y = 148 if n_items <= 3 else 134
+            max_reveal_t = max(0.9, min(dur - 1.2, dur * 0.72))
             for i, it in enumerate(raw_items[:4]):
                 if isinstance(it, dict):
                     t_txt = str(it.get("title") or it.get("label") or f"Point {i + 1}")
@@ -639,47 +757,116 @@ def build_concept_renderer(
                 ico_slug = _pick_icon_slug(exp_ico, t_txt, s_txt)
                 ico_path = get_icon(ico_slug, acc_hex)
                 row_sp = _render_ui_row_card(t_txt, s_txt, ico_path, acc_rgb, fallback_glyph=f"{i + 1}")
-                t_in = 0.10 + i * 0.22
+                t_in = 0.22 if n_items == 1 else (0.22 + i * (max_reveal_t - 0.22) / (n_items - 1))
                 elements.append((row_sp, W / 2, start_y + i * step_y, t_in))
-                events.append((t_in, "ui_pop" if i % 2 == 0 else "ui_click", 0.58))
+                events.append((t_in, "ui_pop" if i % 2 == 0 else "ui_click", 0.62))
+
+        elif sc.type == "levels":
+            raw_items = sc.data.get("items") or []
+            accents = [(BLUE_ACC, BLUE_HEX), (SAGE_INK, SAGE_HEX), (TERRACOTTA, TERRACOTTA_HEX), (MUTED, MUTED_HEX)]
+            n_items = max(1, min(4, len(raw_items)))
+            start_y = 420 if n_items <= 3 else 396
+            step_y = 146 if n_items <= 3 else 132
+            max_reveal_t = max(0.9, min(dur - 1.3, dur * 0.68))
+            for i, it in enumerate(raw_items[:4]):
+                if isinstance(it, dict):
+                    t_txt = str(it.get("title") or it.get("label") or f"Étape {i + 1}")
+                    s_txt = str(it.get("subtitle") or it.get("sub") or "")
+                    exp_ico = str(it.get("icon") or "")
+                    frac = float(it.get("fraction", 0.3 + i * 0.22))
+                else:
+                    t_txt, s_txt, exp_ico, frac = str(it), "", "", 0.35 + i * 0.2
+                acc_rgb, acc_hex = accents[i % len(accents)]
+                ico_slug = _pick_icon_slug(exp_ico, t_txt, s_txt)
+                ico_path = get_icon(ico_slug, acc_hex)
+                row_sp = _render_level_step_card(t_txt, s_txt, ico_path, acc_rgb, frac, fallback_glyph=f"{i + 1}")
+                t_in = 0.22 if n_items == 1 else (0.22 + i * (max_reveal_t - 0.22) / (n_items - 1))
+                elements.append((row_sp, W / 2, start_y + i * step_y, t_in))
+                events.append((t_in, "ui_click" if i < n_items - 1 else "ding", 0.64))
+
+            stamp_txt = str(sc.data.get("stamp_text") or "").strip()
+            if stamp_txt and n_items <= 3:
+                scard, sx, sy = _draw_soft_card(280, 50, radius=25, fill=SAGE_BG, shadow_alpha=20, blur=8, pad=14)
+                sd = ImageDraw.Draw(scard)
+                fs = load_font("inter", 19, 800)
+                st_clean = _smart_truncate(stamp_txt.upper(), 22)
+                sd.text((sx + (280 - sd.textlength(st_clean, font=fs)) / 2, sy + 12), st_clean, font=fs, fill=(*SAGE_INK, 255))
+                t_st = max(max_reveal_t + 0.35, dur * 0.78)
+                elements.append((np.array(scard), W / 2, start_y + n_items * step_y + 12, t_st))
+                events.append((t_st, "ui_pop", 0.56))
 
         elif sc.type == "checklist":
             rows = [str(r) for r in (sc.data.get("rows") or [])]
-            query = _smart_truncate(str(sc.data.get("search_query") or sc.data.get("card_title") or "Comment ça marche"), 34)
-            # Pre-render incremental letter-by-letter typing frames
-            steps = min(8, max(2, len(query)))
-            typing_frames = []
+            query = _smart_truncate(str(sc.data.get("search_query") or sc.data.get("card_title") or storyboard.topic), 32)
+            type_end = min(1.45, max(0.85, dur * 0.28))
+            steps = min(8, max(3, len(query)))
+            animated_frames = []
             for k in range(1, steps + 1):
                 q_len = max(1, int(round(len(query) * k / steps)))
-                t_k = 0.08 + (k - 1) * (0.62 / max(1, steps - 1))
-                typing_frames.append((t_k, _render_search_bar(query[:q_len], True)))
-            events.extend([(0.10, "typing", 0.65), (0.42, "typing", 0.52), (0.74, "ui_click", 0.62)])
+                t_k = 0.14 + (k - 1) * ((type_end - 0.14) / max(1, steps - 1))
+                animated_frames.append((t_k, 420.0, _render_search_bar(query[:q_len], True)))
+            events.extend([(0.16, "typing", 0.68), (0.55, "typing", 0.55), (type_end + 0.05, "ui_click", 0.64)])
 
             ico_check = get_icon("check", SAGE_HEX)
+            n_rows = max(1, min(3, len(rows)))
+            t0 = type_end + 0.20
+            t1 = max(t0 + 0.3, min(dur - 1.2, dur * 0.74))
             for i, r in enumerate(rows[:3]):
                 row_sp = _render_ui_row_card(r, "", ico_check, SAGE_INK, fallback_glyph="✓")
-                t_in = 0.34 + i * 0.24
+                t_in = t0 if n_rows == 1 else (t0 + i * (t1 - t0) / (n_rows - 1))
                 elements.append((row_sp, W / 2, 545 + i * 138, t_in))
-                events.append((t_in, "ui_pop", 0.56))
+                events.append((t_in, "ui_pop", 0.62))
 
         elif sc.type in ("versus", "limitation"):
-            rows = [str(r) for r in (sc.data.get("rows") or [])]
-            if not rows:
-                left = sc.data.get("left") or {}
-                right = sc.data.get("right") or {}
-                if left or right:
-                    rows = [
-                        f"{left.get('title', 'Avant')} : {', '.join(left.get('points', [])[:2])}",
-                        f"{right.get('title', 'Après')} : {', '.join(right.get('points', [])[:2])}",
-                    ]
-                elif sc.data.get("body"):
-                    rows = [str(sc.data.get("body"))]
-                else:
-                    rows = [sc.display]
-            term_title = str(sc.data.get("card_title") or sc.data.get("title") or "terminal — actu-tech")
-            term_sp = _render_terminal_card(term_title, rows, TERRACOTTA)
-            elements.append((term_sp, W / 2, 545, 0.10))
-            events.extend([(0.12, "typing", 0.62), (0.46, "ui_pop", 0.50)])
+            good_lbl = str(sc.data.get("good_label") or "").strip()
+            bad_lbl = str(sc.data.get("bad_label") or "").strip()
+            if sc.type == "limitation" and (good_lbl or bad_lbl):
+                badge_txt = _smart_truncate(str(sc.data.get("badge_text") or "ATTENTION"), 22).upper()
+                bcard, bpx, bpy = _draw_soft_card(240, 48, radius=24, fill=WHITE, shadow_alpha=24, blur=10, pad=14)
+                bd = ImageDraw.Draw(bcard)
+                fb = load_font("inter", 19, 800)
+                bd.text((bpx + (240 - bd.textlength(badge_txt, font=fb)) / 2, bpy + 12), badge_txt, font=fb, fill=(*TERRACOTTA, 255))
+                elements.append((np.array(bcard), W / 2, 375, 0.14))
+
+                ico_good = get_icon("check", SAGE_HEX)
+                ico_bad = get_icon("shield", TERRACOTTA_HEX)
+                if good_lbl:
+                    g_sp = _render_compare_pill_card(True, good_lbl, str(sc.data.get("good_value") or "PROTÉGÉ"), ico_good)
+                    elements.append((g_sp, W / 2, 515, 0.28))
+                    events.append((0.28, "ui_pop", 0.62))
+                if bad_lbl:
+                    b_sp = _render_compare_pill_card(False, bad_lbl, str(sc.data.get("bad_value") or "RISQUE"), ico_bad)
+                    t_bad = max(0.95, min(dur - 1.3, dur * 0.48))
+                    elements.append((b_sp, W / 2, 705, t_bad))
+                    events.extend([(t_bad, "glitch", 0.56), (t_bad + 0.06, "ui_click", 0.58)])
+            else:
+                rows = [str(r) for r in (sc.data.get("rows") or []) if str(r).strip()]
+                if not rows:
+                    left_t = str(sc.data.get("left_title") or "").strip()
+                    right_t = str(sc.data.get("right_title") or "").strip()
+                    left = sc.data.get("left") or {}
+                    right = sc.data.get("right") or {}
+                    if left_t or right_t:
+                        rows = [
+                            f"{left_t} : {sc.data.get('left_value', '')}{sc.data.get('left_unit', '')}".strip(),
+                            f"{right_t} : {sc.data.get('right_value', '')}{sc.data.get('right_unit', '')}".strip(),
+                        ]
+                        if sc.data.get("footer_text"):
+                            rows.append(str(sc.data["footer_text"]))
+                    elif left or right:
+                        rows = [
+                            f"{left.get('title', 'Avant')} : {', '.join(left.get('points', [])[:2])}",
+                            f"{right.get('title', 'Après')} : {', '.join(right.get('points', [])[:2])}",
+                        ]
+                    elif sc.data.get("body"):
+                        rows = [str(sc.data.get("body"))]
+                    else:
+                        rows = [sc.display]
+                term_title = str(sc.data.get("card_title") or sc.data.get("title") or "terminal — actu-tech")
+                term_sp = _render_terminal_card(term_title, rows, TERRACOTTA)
+                elements.append((term_sp, W / 2, 545, 0.18))
+                t_mid = max(0.9, dur * 0.48)
+                events.extend([(0.20, "typing", 0.65), (t_mid, "ui_pop", 0.56)])
 
         elif sc.type == "big_stat":
             val_s = f"{sc.data.get('stat_prefix', '')}{sc.data.get('stat_value', '100')}{sc.data.get('stat_suffix', '')}"
@@ -687,53 +874,97 @@ def build_concept_renderer(
             foot = str(sc.data.get("footer_text") or "")
             badge = str(sc.data.get("badge_text") or "")
             stat_sp = _render_stat_card(val_s, lbl, foot, badge)
-            elements.append((stat_sp, W / 2, 560, 0.10))
-            events.extend([(0.12, "ding", 0.65), (0.24, "ui_pop", 0.55)])
+            elements.append((stat_sp, W / 2, 560, 0.18))
+            t_mid = max(0.8, dur * 0.45)
+            events.extend([(0.20, "ding", 0.66), (t_mid, "ui_pop", 0.58)])
 
         elif sc.type == "ranking_bars":
-            items = list(sc.data.get("items") or [])
-            if not items:
-                items = [{"label": sc.kicker or "IMPACT", "sub": "", "fraction": 0.8}]
-            bars_sp = _render_bars_card(items)
-            elements.append((bars_sp, W / 2, 545, 0.10))
-            events.extend([(0.12, "ui_pop", 0.60), (0.30, "ui_click", 0.50)])
+            raw_rows = sc.data.get("rows") or sc.data.get("items") or []
+            norm_items: list[dict[str, Any]] = []
+            vals = [float(it.get("value", 0) or 0) for it in raw_rows if isinstance(it, dict)]
+            max_v = max(vals) if vals else 100.0
+            for i_r, it in enumerate(raw_rows[:4]):
+                if isinstance(it, dict):
+                    lbl = str(it.get("label") or it.get("title") or f"Option {i_r + 1}").strip()
+                    unit = str(it.get("unit") or "%").strip()
+                    if "value" in it and it.get("value") is not None:
+                        v = float(it["value"])
+                        denom = 100.0 if ("%" in unit and max_v <= 100.0) else max(max_v, 1.0)
+                        frac = _clamp(v / denom, 0.10, 1.0)
+                        v_txt = str(int(v)) if abs(v - round(v)) < 1e-6 else f"{v:.1f}"
+                        sub = f"{v_txt} {unit}" if unit and not unit.startswith(" ") else f"{v_txt}{unit}"
+                    else:
+                        frac = float(it.get("fraction", 0.7))
+                        sub = str(it.get("sub") or it.get("subtitle") or "")
+                    norm_items.append({"label": lbl, "sub": sub.strip(), "fraction": frac, "highlight": bool(it.get("highlight", i_r == 0))})
+            if not norm_items:
+                norm_items = [{"label": sc.kicker or "IMPACT", "sub": "80 %", "fraction": 0.8, "highlight": True}]
+            badge_txt = str(sc.data.get("badge_text") or "").strip()
+            steps_b = 10
+            fill_end = min(dur - 1.1, max(1.6, dur * 0.65))
+            animated_frames = []
+            for k in range(1, steps_b + 1):
+                p = k / steps_b
+                tk = 0.18 + (k - 1) * ((fill_end - 0.18) / max(1, steps_b - 1))
+                animated_frames.append((tk, 560.0, _render_bars_card(norm_items, progress=p, badge_text=badge_txt)))
+            n_b = len(norm_items)
+            for bi in range(n_b):
+                bt = 0.22 + bi * ((fill_end - 0.22) / max(1, n_b))
+                events.append((bt, "ui_pop" if bi == 0 else "ui_click", 0.60))
 
         else:  # callout or fallback
             tile_sp = _make_logo_tile(logo_path, slug or "TECH")
-            elements.append((tile_sp, W / 2, 435, 0.08))
-            body = _smart_truncate(str(sc.data.get("body") or sc.display), 115)
-            ccard, px, py = _draw_soft_card(600, 178, radius=24, fill=WHITE, shadow_alpha=32, blur=14, pad=22)
-            cd = ImageDraw.Draw(ccard)
-            fc = load_font("inter", 25, 700)
-            lines = _wrap_text(cd, body, fc, 536)[:3]
-            ly = py + max(24, (178 - len(lines) * 34) // 2)
-            for ln in lines:
-                lw = cd.textlength(ln, font=fc)
-                cd.text((px + (600 - lw) / 2, ly), ln, font=fc, fill=(*INK, 255))
-                ly += 34
-            elements.append((np.array(ccard), W / 2, 665, 0.18))
-            events.extend([(0.12, "ui_pop", 0.60), (0.26, "ding", 0.50)])
+            elements.append((tile_sp, W / 2, 415, 0.10))
+            line1 = str(sc.data.get("line1") or "").strip()
+            line2 = str(sc.data.get("line2") or "").strip()
+            if line1 or line2:
+                ico1 = get_icon("check", SAGE_HEX)
+                ico2 = get_icon("rocket", TERRACOTTA_HEX)
+                if line1:
+                    c1 = _render_ui_row_card(line1, "", ico1, SAGE_INK, fallback_glyph="1")
+                    elements.append((c1, W / 2, 575, 0.28))
+                    events.append((0.28, "ui_pop", 0.62))
+                if line2:
+                    c2 = _render_ui_row_card(line2, "", ico2, TERRACOTTA, fallback_glyph="2")
+                    t_c2 = max(0.95, min(dur - 1.2, dur * 0.48))
+                    elements.append((c2, W / 2, 725, t_c2))
+                    events.append((t_c2, "ding", 0.60))
+            else:
+                body = _smart_truncate(str(sc.data.get("body") or sc.display), 96)
+                ccard, px, py = _draw_soft_card(600, 178, radius=24, fill=WHITE, shadow_alpha=32, blur=14, pad=22)
+                cd = ImageDraw.Draw(ccard)
+                fc = load_font("inter", 25, 700)
+                lines = _wrap_text(cd, body, fc, 536)[:3]
+                ly = py + max(24, (178 - len(lines) * 34) // 2)
+                for ln in lines:
+                    lw = cd.textlength(ln, font=fc)
+                    cd.text((px + (600 - lw) / 2, ly), ln, font=fc, fill=(*INK, 255))
+                    ly += 34
+                elements.append((np.array(ccard), W / 2, 650, 0.24))
+                events.extend([(0.24, "ui_pop", 0.60), (max(0.9, dur * 0.5), "ding", 0.52)])
 
         def draw_scene(
             fr: np.ndarray,
             t: float,
-            dur: float,
+            d_dur: float,
             ch_sp=chapter_sp,
             ti_sp=title_sp,
             elems=elements,
-            tframes=typing_frames,
+            aframes=animated_frames,
         ) -> None:
             _blit(fr, ch_sp, W / 2, 134, alpha=1.0)
             tu = _ease_out_cubic(t / 0.25)
             _blit(fr, ti_sp, W / 2, 248 + (1.0 - tu) * 14, alpha=tu)
-            if tframes:
-                active_sb = tframes[0][1]
-                for tk, sb_sp in tframes:
+            if aframes:
+                active_y = aframes[0][1]
+                active_sp = aframes[0][2]
+                for tk, ay, sp_img in aframes:
                     if t >= tk:
-                        active_sb = sb_sp
-                su = _ease_out_cubic((t - 0.06) / 0.22)
+                        active_y = ay
+                        active_sp = sp_img
+                su = _ease_out_cubic((t - 0.08) / 0.22)
                 if su > 0.02:
-                    _blit(fr, active_sb, W / 2, 420, scale=0.95 + 0.05 * su, alpha=su)
+                    _blit(fr, active_sp, W / 2, active_y, scale=0.95 + 0.05 * su, alpha=su)
             for sp, cx, cy, t_in in elems:
                 if t < t_in:
                     continue

@@ -474,7 +474,7 @@ def _generate_json_with_retry(
             payload.setdefault("created_at", now_iso)
             sb = VideoStoryboard.model_validate(payload)
             if enforce_brand_outro:
-                sb.scenes[-1] = build_outro_scene(sb.scenes[-1].id, brand)
+                sb.scenes[-1] = build_outro_scene(sb.scenes[-1].id, brand, mode=mode)
             return sb
         except (json.JSONDecodeError, ValidationError, ValueError) as exc:
             last_error = str(exc)
@@ -510,10 +510,12 @@ def generate_storyboard(
             f"Dossier factuel vérifié :\n{brief}\n\n"
             "N'invente aucun chiffre qui ne figure pas dans le dossier ci-dessus.\n"
             "CONSIGNES SPÉCIFIQUES AU FORMAT DOCUMENTAIRE (`news`) :\n"
+            "- Adopte le VOUVOIEMENT (`vous`, `votre`, `vos`) de façon cohérente dans toute la vidéo (y compris l'outro).\n"
             "- Raconte une histoire captivante (7 à 9 scènes, ~135 à 165 mots, ~55 à 65 secondes) avec un hook narratif fort (ex: 'Et si...', 'En 48 heures...').\n"
             "- Dans `data` de chaque scène visuelle (`hook`, `callout`, `cards4`, `big_stat`, `levels`, `versus`), ajoute `image_prompt` : un prompt visuel court en ANGLAIS décrivant une illustration/photo documentaire réaliste (terminer par ', dramatic lighting, editorial documentary photography, no text').\n"
-            "- Sur `limitation` et `checklist`, donne TOUJOURS 2 faits/lignes DISTINCTS dans `rows` (jamais deux fois le même texte !).\n"
-            "- Sur `hook` et `outro`, ajoute dans `data` : `emphasis_word` (1 seul mot fort en français pour le grand titre rouge italique, ex: 'piraté', 'faille', 'choc', 'abonnez-vous.').\n"
+            "- Sur `limitation` et `checklist`, donne TOUJOURS 2 ou 3 lignes DISTINCTES et CONCISES (<= 55 caractères chacune) dans `rows` (jamais deux fois le même texte !).\n"
+            "- Sur `hook`, ajoute dans `data` : `emphasis_word` (1 seul mot fort porteur de sens en français pour le grand titre rouge italique, ex: 'piraté', 'faille', 'urgence', 'critique' — JAMAIS un mot-outil comme 'ne', 'le', 'la', 'de', 'un').\n"
+            "- Sur `callout`, fournis TOUJOURS `line1` et `line2` (2 conseils courts <= 38 caractères chacun, JAMAIS la phrase complète).\n"
             "- Sur `limitation` ou `checklist`, ajoute dans `data` : `stamp_text` (tampon rouge court en MAJUSCULES : 'CRITIQUE', 'COMPROMIS', 'EXPLOITÉ' ou 'PATCHÉ').\n"
             "- Sur `big_stat` ou `cards4`, ajoute `year_or_tag` (ex: '2026', '48H', 'CVE-2026')."
         )
@@ -531,11 +533,14 @@ def generate_storyboard(
             "Donne une définition limpide, des cas d'usage concrets, le fonctionnement étape par étape, "
             "une limite ou erreur fréquente, et un conseil pratique.\n"
             "CONSIGNES SPÉCIFIQUES AU FORMAT EXPLICATIF (`concept`) :\n"
+            "- Adopte le TUTOIEMENT (`tu`, `ton`, `tes`) de façon cohérente dans toute la vidéo.\n"
             "- Structure en 3 chapitres clairs (7 à 9 scènes, ~135 à 165 mots, ~55 à 65 secondes) en mettant dans `data.chapter` de chaque scène l'un de ces labels : '1 C\\'est quoi ?', '2 Comment ça marche', '3 En pratique'.\n"
             "- Dans `data.brand_logo` (sur `hook` et `callout`), indique le nom en minuscules de la techno principale si applicable (ex: 'github', 'claude', 'openai', 'docker', 'python', 'google', 'cloudflare').\n"
             "- Sur `cards4`/`levels`, indique un vrai slug d'icône Lucide sur chaque item (`shield`, `lock`, `cloud`, `database`, `code`, `git`, `docker`, `rocket`, `cpu`, `terminal`, `zap`, `bug`, `layers`, `globe`).\n"
-            "- Sur `ranking_bars`, mets TOUJOURS 3 ou 4 barres comparatives (jamais 1 seule barre !).\n"
-            "- Sur les scènes `checklist`, ajoute `data.search_query` (courte requête réaliste, ex: 'Best GitHub repos').\n"
+            "- Sur `ranking_bars`, mets TOUJOURS `rows` avec 3 ou 4 barres comparatives et des pourcentages précis (jamais 1 seule barre !).\n"
+            "- Sur `limitation`, fournis TOUJOURS `good_label`, `good_value`, `bad_label`, `bad_value` (comparatif clair avant/après).\n"
+            "- Sur `callout`, fournis TOUJOURS `line1` et `line2` (2 conseils courts <= 38 caractères).\n"
+            "- Sur les scènes `checklist`, ajoute `data.search_query` EN FRANÇAIS uniquement, en lien direct avec la scène (ex: 'Validation Pull Request GitHub', JAMAIS d'anglais).\n"
             "- INTERDIT d'utiliser la couleur `'white'` dans `title_lines` (le fond est crème clair : utilise uniquement `'ink'` et `'red'`)."
         )
         topic_label = selected_topic
@@ -626,8 +631,9 @@ def revise_storyboard(
     feedback_text: str,
     brand: dict[str, Any],
     voice_audio_path: pathlib.Path | None = None,
+    qa_mode: bool = False,
 ) -> tuple[VideoStoryboard, str]:
-    """Apply user text or voice feedback from Telegram to an existing storyboard."""
+    """Apply user feedback (or automated QA fix instructions) to an existing storyboard."""
     client = _get_client()
 
     effective_feedback = (feedback_text or "").strip()
@@ -643,11 +649,17 @@ def revise_storyboard(
         raise ValueError("Aucun retour texte ou vocal fourni pour modifier la vidéo.")
 
     touches_outro = any(k in effective_feedback.lower() for k in ("outro", "fin", "abonner", "marque"))
+    target_version = storyboard.version if qa_mode else storyboard.version + 1
+    role_intro = (
+        "Une inspection qualité automatique a détecté des défauts visuels précis sur le rendu :"
+        if qa_mode
+        else f"L'utilisateur a regardé la v{storyboard.version} de la vidéo sur Telegram et demande ces modifications précises :"
+    )
 
     prompt = f"""Tu es le monteur vidéo de « {brand['brand_name']} ».
-L'utilisateur a regardé la v{storyboard.version} de la vidéo sur Telegram et demande ces modifications précises :
+{role_intro}
 
-FEEDBACK UTILISATEUR :
+CORRECTIONS REQUISES :
 « {effective_feedback} »
 
 STORYBOARD ACTUEL (JSON) :
@@ -658,10 +670,10 @@ STORYBOARD ACTUEL (JSON) :
 {SCENE_CATALOG_GUIDE}
 
 CONSIGNES :
-1. Applique EXACTEMENT les corrections demandées (raccourcir une scène, changer un titre, corriger un texte ou une formulation, modifier des chiffres, changer le ton, mettre à jour la légende/hashtags si demandé, etc.).
-2. Conserve les autres scènes intactes pour ne pas casser ce que l'utilisateur a déjà validé.
+1. Applique EXACTEMENT les corrections demandées (raccourcir un label, fixer un tableau/barre, passer une requête en français, corriger emphasis_word, etc.).
+2. Conserve les autres scènes intactes pour ne pas casser ce qui fonctionne déjà.
 3. Garde la dernière scène de type `outro` et un total de 6 à 14 scènes numérotées séquentiellement (`s01`, `s02`, ...).
-4. Passe `version` à {storyboard.version + 1}.
+4. Garde `version` à {target_version}.
 5. Retourne UNIQUEMENT le JSON complet mis à jour.
 """
 
@@ -675,5 +687,5 @@ CONSIGNES :
         enforce_brand_outro=not touches_outro,
     )
     updated.video_id = storyboard.video_id
-    updated.version = storyboard.version + 1
+    updated.version = target_version
     return updated, effective_feedback
