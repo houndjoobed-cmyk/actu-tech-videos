@@ -248,19 +248,19 @@
       "last_feedback": "Maintenant, pour ceci, euh, c'est la même chose hein, il faut revoir les effets sonores. En fait, il y a les animations mais les effets sonores ne suivent pas. Alors que c'est les effets sonores qui rendent le truc un peu plus, un peu plus dynamique et interactif. Donc il faut revoir ça, s'il te plaît."
     },
     {
-      "video_id": "20261211-064825-con",
-      "mode": "concept",
-      "topic": "Comment fonctionne GitHub",
-      "title": "Comment fonctionne GitHub en 60 secondes ? #Shorts",
+      "video_id": "20261211-064815-new",
+      "mode": "news",
+      "topic": "Patch d'urgence Microsoft pour la faille zero-day IIS CVE-2026-105519",
+      "title": "Microsoft : patch d'urgence pour une faille zero-day IIS ! #Shorts",
       "version": 1,
       "status": "pending_approval",
-      "created_at": "2026-12-11T06:48:25.822566+00:00",
-      "updated_at": "2026-12-11T06:49:34.568857+00:00",
+      "created_at": "2026-12-11T06:48:15.877165+00:00",
+      "updated_at": "2026-12-11T06:50:28.436247+00:00",
       "stats": {
-        "duration_sec": 51.6,
-        "size_mb": 2.31,
-        "frames": 1548,
-        "elapsed_sec": 50.6,
+        "duration_sec": 59.77,
+        "size_mb": 3.32,
+        "frames": 1793,
+        "elapsed_sec": 64.7,
         "tts_engine": "edge-tts (fr-FR-RemyMultilingualNeural)"
       }
     }
