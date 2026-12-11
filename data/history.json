@@ -228,6 +228,23 @@
         "elapsed_sec": 114.9,
         "tts_engine": "edge-tts (fr-FR-RemyMultilingualNeural)"
       }
+    },
+    {
+      "video_id": "20261211-010643-con",
+      "mode": "concept",
+      "topic": "Comment fonctionne Docker en pratique",
+      "title": "Comment fonctionne Docker ? Le guide clair #Shorts",
+      "version": 1,
+      "status": "pending_approval",
+      "created_at": "2026-12-11T01:06:43.496657+00:00",
+      "updated_at": "2026-12-11T01:10:24.620130+00:00",
+      "stats": {
+        "duration_sec": 83.63,
+        "size_mb": 3.55,
+        "frames": 2509,
+        "elapsed_sec": 65.1,
+        "tts_engine": "elevenlabs (flash_v2_5)"
+      }
     }
   ]
 }
