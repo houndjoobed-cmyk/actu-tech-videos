@@ -246,6 +246,23 @@
         "tts_engine": "elevenlabs (flash_v2_5)"
       },
       "last_feedback": "Maintenant, pour ceci, euh, c'est la même chose hein, il faut revoir les effets sonores. En fait, il y a les animations mais les effets sonores ne suivent pas. Alors que c'est les effets sonores qui rendent le truc un peu plus, un peu plus dynamique et interactif. Donc il faut revoir ça, s'il te plaît."
+    },
+    {
+      "video_id": "20261211-064825-con",
+      "mode": "concept",
+      "topic": "Comment fonctionne GitHub",
+      "title": "Comment fonctionne GitHub en 60 secondes ? #Shorts",
+      "version": 1,
+      "status": "pending_approval",
+      "created_at": "2026-12-11T06:48:25.822566+00:00",
+      "updated_at": "2026-12-11T06:49:34.568857+00:00",
+      "stats": {
+        "duration_sec": 51.6,
+        "size_mb": 2.31,
+        "frames": 1548,
+        "elapsed_sec": 50.6,
+        "tts_engine": "edge-tts (fr-FR-RemyMultilingualNeural)"
+      }
     }
   ]
 }
