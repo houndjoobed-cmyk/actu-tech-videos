@@ -49,16 +49,33 @@ class SceneSpec(BaseModel):
         for line in value:
             if not isinstance(line, list):
                 continue
+            if (
+                len(line) == 2
+                and isinstance(line[0], str)
+                and isinstance(line[1], str)
+                and line[1].strip().lower() in ("ink", "red", "white")
+            ):
+                txt = line[0].strip()
+                col = line[1].strip().lower()
+                if txt:
+                    normalized.append([(txt, col)])  # type: ignore[arg-type]
+                continue
             seg_list: list[tuple[str, ColorName]] = []
             for seg in line:
                 if isinstance(seg, (list, tuple)) and len(seg) >= 2:
-                    txt = str(seg[0])
-                    col = str(seg[1]).lower()
+                    txt = str(seg[0]).strip()
+                    col = str(seg[1]).strip().lower()
                     if col not in ("ink", "red", "white"):
                         col = "ink"
-                    seg_list.append((txt, col))  # type: ignore[arg-type]
+                    if txt:
+                        seg_list.append((txt, col))  # type: ignore[arg-type]
                 elif isinstance(seg, str):
-                    seg_list.append((seg, "ink"))
+                    txt = seg.strip()
+                    if txt.lower() in ("ink", "red", "white") and seg_list:
+                        prev_txt, _ = seg_list[-1]
+                        seg_list[-1] = (prev_txt, txt.lower())  # type: ignore[arg-type]
+                    elif txt and txt.lower() not in ("ink", "red", "white"):
+                        seg_list.append((txt, "ink"))
             if seg_list:
                 normalized.append(seg_list)
         return normalized[:3]

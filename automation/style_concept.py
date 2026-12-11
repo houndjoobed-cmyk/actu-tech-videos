@@ -295,14 +295,19 @@ def _render_terminal_card(title: str, rows: list[str], accent: tuple[int, int, i
 
     fr = load_font("inter", 22, 500)
     ry = py + 76
+    max_lines = 5 if len(rows) == 1 else (3 if len(rows) == 2 else 2)
     for idx, r in enumerate(rows[:4]):
-        lines = _wrap_text(d, r, fr, cw - 86)[:2]
+        if ry > py + ch - 42:
+            break
+        lines = _wrap_text(d, r, fr, cw - 86)[:max_lines]
         dot_c = accent if idx == 0 else (120, 200, 145)
         d.text((px + 26, ry), ">", font=fr, fill=(*dot_c, 255))
         for ln in lines:
+            if ry > py + ch - 36:
+                break
             d.text((px + 54, ry), ln, font=fr, fill=(242, 238, 232, 255))
             ry += 30
-        ry += 16
+        ry += 14
     return np.array(card)
 
 

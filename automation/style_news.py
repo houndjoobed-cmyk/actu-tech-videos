@@ -181,7 +181,7 @@ def _render_ken_burns_bg(img_rgb: np.ndarray, t: float, dur: float, zoom_end: fl
 
 
 def _render_year_header(kicker: str, headline: str) -> np.ndarray:
-    img = Image.new("RGBA", (W, 240), (0, 0, 0, 0))
+    img = Image.new("RGBA", (W, 260), (0, 0, 0, 0))
     d = ImageDraw.Draw(img)
     fk = load_font("inter", 22, 600)
     k_txt = "  ".join(list(kicker.upper()[:22])) if kicker else "ACTU  TECH"
@@ -195,7 +195,7 @@ def _render_year_header(kicker: str, headline: str) -> np.ndarray:
     d.text(((W - hw) / 2, 52), hl, font=fh, fill=(*OFFWHITE, 255))
     bar_w = min(380, max(180, int(hw * 0.85)))
     bx0 = (W - bar_w) // 2
-    by = 52 + int(sz * 1.12) + 8
+    by = 52 + int(sz * 1.24) + 14
     d.rectangle([bx0, by, bx0 + bar_w, by + 7], fill=(*CRIMSON, 255))
     return np.array(img)
 
@@ -319,7 +319,7 @@ def _render_rubber_stamp(label: str, rot_deg: float = -12.0) -> np.ndarray:
 
 
 def _render_hero_text(lead: str, emphasis: str, tail: str) -> np.ndarray:
-    img = Image.new("RGBA", (W, 380), (0, 0, 0, 0))
+    img = Image.new("RGBA", (W, 410), (0, 0, 0, 0))
     d = ImageDraw.Draw(img)
     fl = load_font("inter", 30, 600)
     if lead:
@@ -337,7 +337,7 @@ def _render_hero_text(lead: str, emphasis: str, tail: str) -> np.ndarray:
     if tail:
         ft = load_font("inter", _fit_size("inter", tail, 30, 620, 600, 20), 600)
         tw = d.textlength(tail, font=ft)
-        ty = 76 + int(sz_e * 1.15)
+        ty = 78 + int(sz_e * 1.26) + 12
         d.text(((W - tw) / 2, ty), tail, font=ft, fill=(*OFFWHITE, 245))
     return np.array(img)
 
@@ -458,7 +458,7 @@ def build_news_renderer(
             continue
 
         if sc.type in ("hook", "callout"):
-            lead = sc.kicker.capitalize() if sc.kicker else ("Et si" if sc.type == "hook" else "À retenir")
+            lead = sc.kicker or ("Et si" if sc.type == "hook" else "À retenir")
             title_words = " ".join(seg[0] for row in sc.title_lines for seg in row).strip()
             emphasis = str(sc.data.get("emphasis_word") or "").strip()
             if not emphasis:
