@@ -385,6 +385,14 @@ def _sanitize_payload_spelling(obj: Any) -> Any:
                     sc["display"] = tts
                 elif disp:
                     sc["tts"] = disp
+                if cleaned.get("mode") == "concept" and sc.get("type") != "outro":
+                    tl = sc.get("title_lines")
+                    if isinstance(tl, list):
+                        for row in tl:
+                            if isinstance(row, list):
+                                for seg in row:
+                                    if isinstance(seg, list) and len(seg) >= 2 and str(seg[1]).lower() == "white":
+                                        seg[1] = "ink"
         return cleaned
     return obj
 
@@ -414,9 +422,9 @@ def _generate_json_with_retry(
         raw = resp.text or "{}"
         try:
             payload = _extract_json(raw)
+            payload.setdefault("mode", mode)
             payload = _sanitize_payload_spelling(payload)
             payload.setdefault("video_id", video_id)
-            payload.setdefault("mode", mode)
             payload.setdefault("topic", topic_hint or payload.get("social", {}).get("title", "Tech"))
             payload.setdefault("version", 1)
             payload.setdefault("created_at", now_iso)
@@ -454,9 +462,15 @@ def generate_storyboard(
         brief, sources = _research_latest_news(client, recent, selected_topic or None)
         time.sleep(2)
         context_block = (
-            f"MODE : VEILLE ACTUALITÉ TECH / IA / CYBERSÉCURITÉ\n"
+            f"MODE : VEILLE ACTUALITÉ TECH / IA / CYBERSÉCURITÉ (STYLE DOCUMENTAIRE CINÉMATIQUE)\n"
             f"Dossier factuel vérifié :\n{brief}\n\n"
-            "N'invente aucun chiffre qui ne figure pas dans le dossier ci-dessus."
+            "N'invente aucun chiffre qui ne figure pas dans le dossier ci-dessus.\n"
+            "CONSIGNES SPÉCIFIQUES AU FORMAT DOCUMENTAIRE (`news`) :\n"
+            "- Raconte une histoire captivante (7 à 10 scènes, ~50 à 70 secondes) avec un hook narratif fort (ex: 'Et si...', 'En 48 heures...').\n"
+            "- Dans `data` d'au moins 4 à 5 scènes (dont `hook`, `callout`, `cards4`, `big_stat`), ajoute `image_prompt` : un prompt visuel court en ANGLAIS décrivant une illustration/photo documentaire sombre et réaliste (terminer par ', moody lighting, dark shadows, editorial documentary photography, no text').\n"
+            "- Sur `hook` et `outro`, ajoute dans `data` : `emphasis_word` (1 seul mot fort en français pour le grand titre rouge italique, ex: 'piraté', 'faille', 'choc', 'abonnez-vous.').\n"
+            "- Sur `limitation` ou `checklist`, ajoute dans `data` : `stamp_text` (tampon rouge court en MAJUSCULES : 'CRITIQUE', 'COMPROMIS', 'EXPLOITÉ' ou 'PATCHÉ').\n"
+            "- Sur `big_stat` ou `cards4`, ajoute `year_or_tag` (ex: '2026', '48H', 'CVE-2026')."
         )
         topic_label = selected_topic or "Actualité IA & Tech du jour"
     else:
@@ -467,10 +481,15 @@ def generate_storyboard(
                 f"non encore traité dans cette liste :\n{excluded}"
             )
         context_block = (
-            f"MODE : EXPLICATION D'UN CONCEPT CLÉ INFORMATIQUE / IA / CYBER\n"
+            f"MODE : EXPLICATION D'UN CONCEPT CLÉ INFORMATIQUE / IA / CYBER (STYLE APPLE UI / ÉDITORIAL)\n"
             f"Sujet à expliquer clairement à un public francophone curieux de tech : « {selected_topic} ».\n"
             "Donne une définition limpide, des cas d'usage concrets, le fonctionnement étape par étape, "
-            "une limite ou erreur fréquente, et un conseil pratique."
+            "une limite ou erreur fréquente, et un conseil pratique.\n"
+            "CONSIGNES SPÉCIFIQUES AU FORMAT EXPLICATIF (`concept`) :\n"
+            "- Structure en 3 chapitres clairs (8 à 11 scènes, ~60 à 80 secondes) en mettant dans `data.chapter` de chaque scène l'un de ces labels : '1 C\\'est quoi ?', '2 Comment ça marche', '3 En pratique'.\n"
+            "- Dans `data.brand_logo` (sur `hook` et `callout`), indique le nom en minuscules de la techno principale si applicable (ex: 'github', 'claude', 'openai', 'docker', 'python', 'google', 'cloudflare').\n"
+            "- Sur les scènes `checklist`, ajoute `data.search_query` (courte requête réaliste, ex: 'Best GitHub repos').\n"
+            "- INTERDIT d'utiliser la couleur `'white'` dans `title_lines` (le fond est crème clair : utilise uniquement `'ink'` et `'red'`)."
         )
         topic_label = selected_topic
 

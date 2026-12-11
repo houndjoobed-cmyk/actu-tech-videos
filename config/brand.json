@@ -1,5 +1,6 @@
 {
   "brand_name": "Actu Tech / IA & Cybersécurité",
+  "handle": "@actutech.ia",
   "top_chip": "ACTU TECH • IA & CYBER",
   "outro_line_1": "ACTU TECH",
   "outro_line_2": "IA & CYBERSÉCURITÉ",
@@ -8,7 +9,9 @@
   "outro_mascot_label": "IA",
   "language": "fr",
   "tts": {
-    "provider": "edge",
+    "provider": "auto",
+    "elevenlabs_model": "eleven_flash_v2_5",
+    "elevenlabs_voice_id": "onwK4e9ZLuTAKqWW03F9",
     "edge_voice": "fr-FR-RemyMultilingualNeural",
     "edge_rate": "+6%",
     "edge_pitch": "+0Hz",

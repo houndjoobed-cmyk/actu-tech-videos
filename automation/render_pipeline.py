@@ -30,8 +30,8 @@ import engine as E  # noqa: E402
 from automation.schema import SceneSpec, VideoStoryboard  # noqa: E402
 
 SR = 44100
-PAD_IN = 0.35
-PAD_OUT = 0.35
+PAD_IN = 0.08
+PAD_OUT = 0.14
 
 COLOR_MAP: dict[str, tuple[int, int, int]] = {
     "ink": E.INK,
@@ -209,15 +209,93 @@ def _synthesize_piper_scene(
     return float(len(x) / SR), s0, s1
 
 
+def _synthesize_elevenlabs_scene(
+    text: str,
+    voice_id: str,
+    model_id: str,
+    api_key: str,
+    wav_out: pathlib.Path,
+    ffmpeg_bin: str,
+) -> tuple[float, float, float]:
+    """Synthesize one scene with ElevenLabs API (eleven_flash_v2_5 = 0.5 credit/char)."""
+    import requests
+
+    mp3_tmp = wav_out.with_suffix(".el.mp3")
+    resp = requests.post(
+        f"https://api.elevenlabs.io/v1/text-to-speech/{voice_id}",
+        headers={
+            "xi-api-key": api_key,
+            "Accept": "audio/mpeg",
+            "Content-Type": "application/json",
+        },
+        json={
+            "text": text,
+            "model_id": model_id,
+            "voice_settings": {
+                "stability": 0.52,
+                "similarity_boost": 0.78,
+            },
+        },
+        timeout=35,
+    )
+    if not resp.ok or len(resp.content) < 512:
+        raise RuntimeError(f"ElevenLabs HTTP {resp.status_code}: {resp.text[:200]}")
+
+    mp3_tmp.write_bytes(resp.content)
+    try:
+        subprocess.run(
+            [
+                ffmpeg_bin,
+                "-y",
+                "-v",
+                "error",
+                "-i",
+                str(mp3_tmp),
+                "-ac",
+                "1",
+                "-ar",
+                str(SR),
+                "-sample_fmt",
+                "s16",
+                str(wav_out),
+            ],
+            check=True,
+        )
+    finally:
+        if mp3_tmp.exists():
+            mp3_tmp.unlink()
+
+    sr_read, samples = wf.read(str(wav_out))
+    if sr_read != SR or len(samples) == 0:
+        raise RuntimeError(f"WAV ElevenLabs invalide (sr={sr_read}, len={len(samples)})")
+    x = samples.astype(np.float32) / 32767.0
+    if float(np.abs(x).max()) <= 1e-5:
+        raise RuntimeError("Audio ElevenLabs silencieux.")
+    x, s0, s1 = _compute_speech_bounds(x)
+    wf.write(str(wav_out), SR, (np.clip(x, -1.0, 1.0) * 32767).astype(np.int16))
+    return float(len(x) / SR), s0, s1
+
+
 def synthesize_tts(
     storyboard: VideoStoryboard,
     work_dir: pathlib.Path,
     brand: dict[str, Any] | None = None,
     tts_dir: pathlib.Path | None = None,
 ) -> dict[str, dict[str, Any]]:
-    """Generate per-scene French TTS wav files (Edge TTS primary + automatic Piper fallback)."""
+    """Generate per-scene French TTS wav files (ElevenLabs -> Edge TTS -> Piper fallback)."""
     tts_cfg = (brand or {}).get("tts", {})
-    provider = (os.environ.get("TTS_PROVIDER") or tts_cfg.get("provider") or "edge").strip().lower()
+    provider = (os.environ.get("TTS_PROVIDER") or tts_cfg.get("provider") or "auto").strip().lower()
+    el_key = os.environ.get("ELEVENLABS_API_KEY", "").strip()
+    el_voice = (
+        os.environ.get("ELEVENLABS_VOICE_ID")
+        or tts_cfg.get("elevenlabs_voice_id")
+        or "onwK4e9ZLuTAKqWW03F9"
+    ).strip()
+    el_model = (
+        os.environ.get("ELEVENLABS_MODEL")
+        or tts_cfg.get("elevenlabs_model")
+        or "eleven_flash_v2_5"
+    ).strip()
     edge_voice = (os.environ.get("EDGE_TTS_VOICE") or tts_cfg.get("edge_voice") or "fr-FR-RemyMultilingualNeural").strip()
     edge_rate = (os.environ.get("EDGE_TTS_RATE") or tts_cfg.get("edge_rate") or "+6%").strip()
     edge_pitch = (os.environ.get("EDGE_TTS_PITCH") or tts_cfg.get("edge_pitch") or "+0Hz").strip()
@@ -243,12 +321,28 @@ def synthesize_tts(
         return piper_voice, piper_syn
 
     info: dict[str, dict[str, Any]] = {}
-    edge_disabled = provider != "edge"
+    el_disabled = (not el_key) or (provider in ("edge", "piper"))
+    edge_disabled = provider == "piper"
 
     for scene in storyboard.scenes:
         wav_out = audio_dir / f"{scene.id}.wav"
-        engine_used = "piper"
-        if not edge_disabled:
+        engine_used = ""
+        if not el_disabled:
+            try:
+                dur, s0, s1 = _synthesize_elevenlabs_scene(
+                    text=scene.display,
+                    voice_id=el_voice,
+                    model_id=el_model,
+                    api_key=el_key,
+                    wav_out=wav_out,
+                    ffmpeg_bin=ffmpeg_bin,
+                )
+                engine_used = "elevenlabs"
+            except Exception as exc:
+                print(f"[tts] ElevenLabs failed on {scene.id} ({exc}), falling back to Edge TTS", flush=True)
+                el_disabled = True
+
+        if not engine_used and not edge_disabled:
             try:
                 dur, s0, s1 = _synthesize_edge_scene(
                     text=scene.display,
@@ -262,15 +356,13 @@ def synthesize_tts(
             except Exception as exc:
                 print(f"[tts] edge-tts failed on {scene.id} ({exc}), falling back to Piper", flush=True)
                 edge_disabled = True
-                pv, psyn = _ensure_piper()
-                dur, s0, s1 = _synthesize_piper_scene(
-                    _phonetize_for_piper(scene.display), pv, psyn, wav_out
-                )
-        else:
+
+        if not engine_used:
             pv, psyn = _ensure_piper()
             dur, s0, s1 = _synthesize_piper_scene(
                 _phonetize_for_piper(scene.display), pv, psyn, wav_out
             )
+            engine_used = "piper"
 
         info[scene.id] = {
             "dur": dur,
@@ -1007,100 +1099,135 @@ def _swept_noise(rng: np.random.Generator, d: float, f0: float, f1: float, amp_s
     return out * amp_shape(t)
 
 
+def _decode_audio_mono(path: pathlib.Path, ffmpeg_bin: str) -> np.ndarray:
+    proc = subprocess.run(
+        [ffmpeg_bin, "-v", "error", "-i", str(path), "-f", "f32le", "-ac", "1", "-ar", str(SR), "pipe:1"],
+        capture_output=True,
+        check=True,
+    )
+    return np.frombuffer(proc.stdout, dtype=np.float32).copy()
+
+
 def _build_sfx_cache() -> dict[str, np.ndarray]:
-    rng = np.random.default_rng(7)
-    noise = lambda d: rng.standard_normal(int(d * SR))
+    ffmpeg_bin = _find_ffmpeg()
+    sfx_dir = REPO_ROOT / "assets" / "sfx"
+    cache: dict[str, np.ndarray] = {}
+    for name in ("whoosh", "whip", "boom", "shutter", "page", "ui_pop", "ui_click", "ding", "stamp"):
+        mp3 = sfx_dir / f"{name}.mp3"
+        if mp3.is_file():
+            try:
+                arr = _decode_audio_mono(mp3, ffmpeg_bin)
+                pk = float(np.abs(arr).max())
+                if pk > 1e-6:
+                    arr = arr / pk * 0.78
+                cache[name] = arr
+            except Exception as exc:
+                print(f"[sfx] failed to load {mp3.name}: {exc}", flush=True)
 
-    def s_pop():
-        return _norm(_sine_sweep(380, 900, 0.11, 28) + 0.3 * _hp(noise(0.11), 3000) * np.exp(-_tarr(0.11) * 80))
+    # Fallback soft synthesized sounds only if any MP3 is missing
+    if "whoosh" not in cache:
+        rng = np.random.default_rng(7)
+        cache["whoosh"] = _norm(_swept_noise(rng, 0.35, 320, 2800, lambda t: np.sin(np.pi * t) ** 1.5)) * 0.6
+    if "ding" not in cache:
+        cache["ding"] = _norm(_tone(1174, 0.7, 6.0)) * 0.65
+    if "stamp" not in cache:
+        cache["stamp"] = _norm(_sine_sweep(190, 55, 0.25, 14)) * 0.75
 
-    def s_pop_lo():
-        return _norm(_sine_sweep(170, 430, 0.16, 20) + 0.2 * _lp(noise(0.16), 900) * np.exp(-_tarr(0.16) * 40))
+    # Map aliases cleanly
+    cache.setdefault("pop", cache.get("ui_pop", cache["ding"]))
+    cache.setdefault("pop_lo", cache.get("ui_pop", cache["whoosh"]))
+    cache.setdefault("tick", cache.get("ui_click", cache["ding"]))
+    cache.setdefault("swipe", cache.get("whoosh"))
+    cache.setdefault("impact", cache.get("boom", cache["stamp"]))
+    cache.setdefault("whip", cache.get("whoosh"))
+    cache.setdefault("shutter", cache.get("ui_click", cache["ding"]))
+    cache.setdefault("page", cache.get("whoosh"))
+    cache.setdefault("ui_pop", cache["pop"])
+    cache.setdefault("ui_click", cache["tick"])
+    cache.setdefault("boom", cache["impact"])
+    return cache
 
-    def s_tick():
-        t = _tarr(0.07)
-        return _norm(_hp(noise(0.07), 2500) * np.exp(-t * 90) * 0.8 + np.sin(2 * np.pi * 1900 * t) * np.exp(-t * 70) * 0.6)
 
-    def s_whoosh():
-        return _norm(_swept_noise(rng, 0.42, 350, 3800, lambda t: np.sin(np.pi * t) ** 1.5)) * 0.9
+def _build_music_bed(n_samples: int, total: float, mode: str) -> np.ndarray:
+    custom_mp3 = REPO_ROOT / "assets" / "music" / f"{mode}.mp3"
+    if custom_mp3.is_file():
+        try:
+            loop = _decode_audio_mono(custom_mp3, _find_ffmpeg()).astype(np.float64)
+            if len(loop) > SR:
+                reps = int(math.ceil(n_samples / len(loop)))
+                bed = np.tile(loop, reps)[:n_samples]
+                pk = float(np.abs(bed).max())
+                return bed / max(pk, 1e-9) * 0.75
+        except Exception as exc:
+            print(f"[music] failed loading {custom_mp3.name}: {exc}", flush=True)
 
-    def s_swipe():
-        return _norm(_swept_noise(rng, 0.22, 500, 3500, lambda t: np.sin(np.pi * t))) * 0.8
+    music = np.zeros(n_samples, dtype=np.float64)
+    rng = np.random.default_rng(17 if mode == "concept" else 42)
+    note_f = lambda m: 440.0 * 2.0 ** ((m - 69) / 12.0)
 
-    def s_ding():
-        a = _tone(1318, 0.9, 5.5)
-        b = _tone(1976, 0.6, 7.0, ((1, 1),))
-        a[: len(b)] += 0.5 * b
-        return _norm(a)
+    if mode == "news":
+        # Moody cinematic documentary bed: minor drone + soft slow pulse + muted low piano
+        bpm = 84
+        beat = 60.0 / bpm
+        prog = [(45, [57, 60, 64]), (41, [53, 57, 60]), (43, [55, 59, 62]), (40, [52, 55, 59])]
+        nbeats = int(total / beat) + 8
+        for b in range(nbeats):
+            o = int(b * beat * SR)
+            if o >= n_samples:
+                break
+            bar = b // 4
+            chord = prog[(bar // 2) % 4]
+            pos = b % 4
+            if pos == 0:
+                t_b = _tarr(beat * 3.8)
+                fb = note_f(chord[0])
+                sub = (np.sin(2 * np.pi * fb * t_b) * 0.65 + np.sin(2 * np.pi * fb * 2 * t_b) * 0.18) * np.exp(-t_b * 1.1)
+                music[o : o + len(sub)] += sub[: n_samples - o] * 0.55
+            if pos in (0, 2):
+                t_p = _tarr(beat * 1.6)
+                note = note_f(chord[1][(bar + pos) % 3] + 12)
+                key = (np.sin(2 * np.pi * note * t_p) + 0.18 * np.sin(4 * np.pi * note * t_p)) * np.exp(-t_p * 2.8)
+                music[o : o + len(key)] += key[: n_samples - o] * 0.28
+        music = _lp(music, 2200)
+    else:
+        # Warm lo-fi / editorial groove for 'concept' (no 8-bit sawtooth!)
+        bpm = 92
+        beat = 60.0 / bpm
+        prog = [(53, [57, 60, 64, 67]), (55, [59, 62, 65, 69]), (57, [60, 64, 67, 71]), (52, [55, 59, 62, 67])]
+        kick = _sine_sweep(105, 46, 0.18, 16) * 0.55
+        brush = _bp(rng.standard_normal(int(0.045 * SR)), 2800, 6500) * np.exp(-_tarr(0.045) * 75) * 0.14
+        nbeats = int(total / beat) + 8
+        for b in range(nbeats):
+            o = int(b * beat * SR)
+            if o >= n_samples:
+                break
+            bar = b // 4
+            chord = prog[(bar // 2) % 4]
+            pos = b % 4
+            if pos in (0, 2):
+                music[o : o + len(kick)] += kick[: n_samples - o] * 0.65
+            music[o : o + len(brush)] += brush[: n_samples - o]
+            o2 = o + int((beat * 0.5) * SR)
+            if o2 < n_samples:
+                music[o2 : o2 + len(brush)] += brush[: n_samples - o2] * 0.6
+            if pos == 0:
+                d_pad = beat * 4.2
+                t_c = _tarr(d_pad)
+                env_c = np.minimum(t_c / 0.08, 1.0) * np.exp(-t_c * 0.9)
+                ep = sum(
+                    np.sin(2 * np.pi * note_f(m) * t_c) + 0.16 * np.sin(4 * np.pi * note_f(m) * t_c)
+                    for m in chord[1]
+                ) / 4.0
+                music[o : o + len(ep)] += ep[: n_samples - o] * env_c * 0.36
+                fb = note_f(chord[0] - 12)
+                bass = np.sin(2 * np.pi * fb * t_c) * np.exp(-t_c * 1.4) * 0.45
+                music[o : o + len(bass)] += bass[: n_samples - o]
+        music = _lp(music, 3800)
 
-    def s_chime():
-        out = np.zeros(int(1.3 * SR))
-        for i, f in enumerate((1047, 1319, 1568, 2093)):
-            s = _tone(f, 0.8, 5, ((1, 1), (2.0, 0.25), (3.0, 0.1)))
-            o = int(i * 0.075 * SR)
-            out[o : o + len(s)] += s[: len(out) - o]
-        return _norm(out)
-
-    def s_coin():
-        out = np.zeros(int(0.9 * SR))
-        a = _tone(988, 0.12, 18, ((1, 1), (2, 0.4), (3, 0.2)))
-        b = _tone(1319, 0.6, 6, ((1, 1), (2, 0.4), (3, 0.2)))
-        out[: len(a)] += a
-        o = int(0.085 * SR)
-        out[o : o + len(b)] += b
-        return _norm(out)
-
-    def s_impact():
-        t = _tarr(0.7)
-        return _norm(_sine_sweep(95, 38, 0.7, 5) + 0.35 * _lp(noise(0.7), 400) * np.exp(-t * 9) + 0.12 * _hp(noise(0.7), 4000) * np.exp(-t * 25), 0.95)
-
-    def s_stamp():
-        t = _tarr(0.35)
-        return _norm(_sine_sweep(210, 60, 0.35, 12) + 0.5 * _lp(noise(0.35), 1500) * np.exp(-t * 30) + 0.2 * _hp(noise(0.35), 3500) * np.exp(-t * 60), 0.9)
-
-    def s_riser():
-        d = 1.3
-        r = _swept_noise(rng, d, 250, 6000, lambda t: t**1.6)
-        s = _sine_sweep(220, 1400, d, 0.0) * np.linspace(0, 1, int(d * SR)) ** 2 * 0.35
-        x = r + s * 0.6
-        fade = np.ones(len(x))
-        fade[-int(0.04 * SR) :] = np.linspace(1, 0, int(0.04 * SR))
-        return _norm(x * fade, 0.7)
-
-    def s_fail():
-        out = np.zeros(int(0.7 * SR))
-        for i, f in enumerate((311, 261, 208)):
-            t = _tarr(0.22)
-            w = ss.sawtooth(2 * np.pi * f * t) * np.exp(-t * 7)
-            w = _lp(w, 1400)
-            o = int(i * 0.17 * SR)
-            out[o : o + len(w)] += w[: len(out) - o]
-        return _norm(out, 0.8)
-
-    def s_sparkle():
-        out = np.zeros(int(0.9 * SR))
-        for i in range(6):
-            f = rng.choice([2093, 2637, 3136, 3520, 4186])
-            s = _tone(float(f), 0.25, 14, ((1, 1), (2, 0.3)))
-            o = int(i * 0.09 * SR + rng.random() * 0.02 * SR)
-            out[o : o + len(s)] += s[: len(out) - o] * 0.5
-        return _norm(out, 0.6)
-
-    return {
-        "pop": s_pop(),
-        "pop_lo": s_pop_lo(),
-        "tick": s_tick(),
-        "whoosh": s_whoosh(),
-        "swipe": s_swipe(),
-        "ding": s_ding(),
-        "chime": s_chime(),
-        "coin": s_coin(),
-        "impact": s_impact(),
-        "stamp": s_stamp(),
-        "riser": s_riser(),
-        "fail": s_fail(),
-        "sparkle": s_sparkle(),
-    }
+    pk = float(np.abs(music).max())
+    if pk > 1e-6:
+        music = music / pk * 0.72
+    return music
 
 
 def mix_audio(
@@ -1108,14 +1235,14 @@ def mix_audio(
     scene_events: dict[str, list[tuple[float, str, float]]],
     total_dur: float,
     work_dir: pathlib.Path,
+    mode: str = "concept",
 ) -> pathlib.Path:
-    """Mix TTS voice tracks, synthesized SFX, and 100 bpm sidechained backing track."""
+    """Mix TTS voice tracks, real CC0 SFX, and sidechained editorial music bed."""
     audio_dir = work_dir / "audio"
-    total = total_dur + 1.0
+    total = total_dur + 0.6
     n_samples = int(total * SR)
     voice = np.zeros(n_samples, dtype=np.float64)
     fx = np.zeros(n_samples, dtype=np.float64)
-    music = np.zeros(n_samples, dtype=np.float64)
 
     for sc in timeline:
         _, x = wf.read(str(audio_dir / f"{sc['id']}.wav"))
@@ -1134,68 +1261,22 @@ def mix_audio(
             if 0 <= o < n_samples:
                 fx[o : o + len(sx)] += sx[: n_samples - o]
 
-    rng = np.random.default_rng(17)
-    bpm = 100
-    beat = 60.0 / bpm
-    note_f = lambda m: 440.0 * 2.0 ** ((m - 69) / 12.0)
-    prog = [(57, [57, 60, 64]), (53, [53, 57, 60]), (48, [48, 52, 55]), (55, [55, 59, 62])]
-    kick = _sine_sweep(130, 48, 0.2, 14) * 0.9
-    hat = _hp(rng.standard_normal(int(0.05 * SR)), 7000) * np.exp(-_tarr(0.05) * 80) * 0.25
-    clap = _bp(rng.standard_normal(int(0.12 * SR)), 1200, 4500) * np.exp(-_tarr(0.12) * 35) * 0.4
-
-    nbeats = int(total / beat) + 8
-    for b in range(nbeats):
-        o = int(b * beat * SR)
-        if o >= n_samples:
-            break
-        bar = b // 4
-        chord = prog[(bar // 2) % 4]
-        pos = b % 4
-
-        def put(sig: np.ndarray, gain: float = 1.0, off: float = 0.0) -> None:
-            oo = o + int(off * SR)
-            if 0 <= oo < n_samples:
-                music[oo : oo + len(sig)] += sig[: n_samples - oo] * gain
-
-        if pos in (0, 2):
-            put(kick, 0.8)
-        if pos in (1, 3):
-            put(clap, 0.5)
-        put(hat, 0.8, 0.0)
-        put(hat, 0.5, beat / 2)
-
-        t_bass = _tarr(beat * 0.9)
-        fb = note_f(chord[0] - 12)
-        put(np.sin(2 * np.pi * fb * t_bass) * np.exp(-t_bass * 2.5) * 0.55, 1.0)
-
-        for k_arp, off in enumerate((0.0, beat / 2)):
-            m = chord[1][(b * 2 + k_arp) % 3] + 12
-            t2 = _tarr(0.3)
-            put((ss.sawtooth(2 * np.pi * note_f(m) * t2) * 0.5) * np.exp(-t2 * 9) * 0.18, 1.0, off)
-
-        if pos == 0 and bar % 2 == 0:
-            d_pad = beat * 8
-            t3 = _tarr(d_pad)
-            env_pad = np.minimum(t3 / 0.8, 1.0) * np.minimum((d_pad - t3) / 1.0, 1.0)
-            pad_sig = sum(np.sin(2 * np.pi * note_f(m) * t3) + 0.3 * np.sin(4 * np.pi * note_f(m) * t3) for m in chord[1]) / 3.0
-            put(pad_sig * env_pad * 0.28, 1.0)
-
-    music = _lp(music, 9000)
+    music = _build_music_bed(n_samples, total, mode)
     win = int(0.12 * SR)
     env = np.convolve(np.abs(voice), np.ones(win) / win, mode="same")
-    env = np.minimum(env / 0.15, 1.0)
-    music *= 1.0 - 0.55 * env
+    env = np.minimum(env / 0.14, 1.0)
+    music *= 1.0 - 0.62 * env
 
     fade = np.ones(n_samples)
-    f_in = min(int(1.0 * SR), n_samples)
-    f_out = min(int(2.0 * SR), n_samples)
+    f_in = min(int(0.8 * SR), n_samples)
+    f_out = min(int(1.4 * SR), n_samples)
     fade[:f_in] = np.linspace(0, 1, f_in)
     fade[-f_out:] = np.linspace(1, 0, f_out)
     music *= fade
 
-    mix = voice * 1.0 + fx * 0.42 + music * 0.16
-    mix = np.tanh(mix * 1.25) / np.tanh(1.25)
-    mix = mix / (np.abs(mix).max() + 1e-9) * 0.93
+    mix = voice * 1.0 + fx * 0.28 + music * 0.14
+    mix = np.tanh(mix * 1.15) / np.tanh(1.15)
+    mix = mix / (np.abs(mix).max() + 1e-9) * 0.92
     st = np.stack([mix, mix], axis=1)
     mix_path = work_dir / "mix.wav"
     wf.write(str(mix_path), SR, (np.clip(st, -1.0, 1.0) * 32767).astype(np.int16))
@@ -1238,12 +1319,14 @@ def render_video(
     info = synthesize_tts(storyboard, work_dir, brand=brand, tts_dir=tts_dir)
     engines = {str(v.get("engine", "piper")) for v in info.values()}
     edge_voice = (os.environ.get("EDGE_TTS_VOICE") or brand.get("tts", {}).get("edge_voice") or "fr-FR-RemyMultilingualNeural").strip()
-    if engines == {"edge"}:
+    if engines == {"elevenlabs"}:
+        tts_engine_label = "elevenlabs (flash_v2_5)"
+    elif engines == {"edge"}:
         tts_engine_label = f"edge-tts ({edge_voice})"
     elif engines == {"piper"}:
         tts_engine_label = "piper (fallback)"
     else:
-        tts_engine_label = "mix (edge+piper)"
+        tts_engine_label = f"mix ({'+'.join(sorted(engines))})"
 
     timeline: list[dict[str, Any]] = []
     cur_t = 0.0
@@ -1263,48 +1346,24 @@ def render_video(
         cur_t += dur
     total_dur = cur_t
 
-    scene_chunks: dict[str, list[tuple[str, float]]] = {}
-    scene_draw: dict[str, Any] = {}
-    scene_events: dict[str, list[tuple[float, str, float]]] = {}
+    word_timings_by_scene: dict[str, list[tuple[str, float, float]]] = {
+        entry["id"]: compute_word_timings(entry, info) for entry in timeline
+    }
 
-    for entry in timeline:
-        sid = entry["id"]
-        words = compute_word_timings(entry, info)
-        scene_chunks[sid] = compute_caption_chunks(words)
-        draw_fn, ev = _render_and_events_for_scene(
-            entry["scene"],
-            entry["D"],
-            info[sid]["speech_start"],
-            info[sid]["speech_end"],
+    if storyboard.mode == "news":
+        from automation.style_news import build_news_renderer
+
+        frame_at, scene_events = build_news_renderer(
+            storyboard, brand, timeline, word_timings_by_scene, work_dir
         )
-        scene_draw[sid] = draw_fn
-        scene_events[sid] = ev
+    else:
+        from automation.style_concept import build_concept_renderer
 
-    mix_path = mix_audio(timeline, scene_events, total_dur, work_dir)
+        frame_at, scene_events = build_concept_renderer(
+            storyboard, brand, timeline, word_timings_by_scene, work_dir
+        )
 
-    bg_cream = _make_bg(E.BG, E.GRID)
-    bg_red = _make_bg(E.RED, (208, 48, 30))
-    chip_text = str(brand.get("top_chip", "ACTU TECH • IA & CYBER"))
-    sprite_cache: dict[str, E.Sprite] = {}
-    chip_sp = E.text_sprite(chip_text, 17, 800, (128, 118, 100))
-    chip_cx = int(chip_sp.ax / E.S) + 26
-
-    def frame_at(gt: float) -> np.ndarray:
-        sc = timeline[-1]
-        for cand in timeline:
-            if cand["start"] <= gt < cand["start"] + cand["D"]:
-                sc = cand
-                break
-        t = gt - sc["start"]
-        sid = sc["id"]
-        is_outro = sc["scene"].type == "outro"
-        fr = (bg_red if is_outro else bg_cream).copy()
-        ctx = Ctx(fr, t, sc["D"], sid, sprite_cache)
-        scene_draw[sid](ctx)
-        _draw_caption(ctx, scene_chunks[sid], is_outro)
-        if not is_outro:
-            E.place(fr, chip_sp, chip_cx, 58, 1, 0, 0.9)
-        return cv2.resize(fr, (E.W, E.H), interpolation=cv2.INTER_AREA)
+    mix_path = mix_audio(timeline, scene_events, total_dur, work_dir, mode=storyboard.mode)
 
     # Save 4-panel preview contact sheet for quick visual verification
     sheet_indices = sorted({0, min(2, len(timeline) - 1), min(len(timeline) // 2, len(timeline) - 1), len(timeline) - 1})

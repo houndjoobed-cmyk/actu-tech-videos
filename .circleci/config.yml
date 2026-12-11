@@ -56,9 +56,9 @@ commands:
             sudo apt-get install -y --no-install-recommends ffmpeg bzip2 curl
       - restore_cache:
           keys:
-            - v1-video-assets-1
+            - v2-video-assets
       - run:
-          name: Download Piper French TTS model & Montserrat font if missing
+          name: Download Piper French TTS model & Google Fonts if missing
           command: |
             mkdir -p tts fonts
             if [ ! -f "tts/vits-piper-fr_FR-siwis-medium/fr_FR-siwis-medium.onnx" ]; then
@@ -69,11 +69,20 @@ commands:
             if [ ! -f "fonts/Montserrat[wght].ttf" ]; then
               curl -sSL -o "fonts/Montserrat[wght].ttf" "https://github.com/google/fonts/raw/main/ofl/montserrat/Montserrat%5Bwght%5D.ttf"
             fi
+            if [ ! -f "fonts/Inter[opsz,wght].ttf" ]; then
+              curl -sSL -o "fonts/Inter[opsz,wght].ttf" "https://github.com/google/fonts/raw/main/ofl/inter/Inter%5Bopsz%2Cwght%5D.ttf"
+            fi
+            if [ ! -f "fonts/Oswald[wght].ttf" ]; then
+              curl -sSL -o "fonts/Oswald[wght].ttf" "https://github.com/google/fonts/raw/main/ofl/oswald/Oswald%5Bwght%5D.ttf"
+            fi
+            if [ ! -f "fonts/PlayfairDisplay-Italic[wght].ttf" ]; then
+              curl -sSL -o "fonts/PlayfairDisplay-Italic[wght].ttf" "https://github.com/google/fonts/raw/main/ofl/playfairdisplay/PlayfairDisplay-Italic%5Bwght%5D.ttf"
+            fi
       - save_cache:
-          key: v1-video-assets-1
+          key: v2-video-assets
           paths:
             - tts/vits-piper-fr_FR-siwis-medium
-            - fonts/Montserrat[wght].ttf
+            - fonts
 
   notify_on_fail:
     steps:
@@ -109,6 +118,7 @@ jobs:
             PARAM_MODE: << pipeline.parameters.mode >>
             PARAM_TOPIC: << pipeline.parameters.topic >>
             PARAM_TOPIC_B64: << pipeline.parameters.topic_b64 >>
+            IMAGE_API_URL: https://actu-tech-telegram-webhook.houndjoobed.workers.dev/ai/image
           command: |
             python - \<< 'PY'
             import base64, json, os, subprocess
@@ -170,6 +180,7 @@ jobs:
             PARAM_FEEDBACK: << pipeline.parameters.feedback_text >>
             PARAM_FEEDBACK_B64: << pipeline.parameters.feedback_b64 >>
             PARAM_VOICE_ID: << pipeline.parameters.voice_file_id >>
+            IMAGE_API_URL: https://actu-tech-telegram-webhook.houndjoobed.workers.dev/ai/image
           command: |
             python - \<< 'PY'
             import base64, json, os, subprocess

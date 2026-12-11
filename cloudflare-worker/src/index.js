@@ -1,5 +1,10 @@
 export default {
   async fetch(request, env, ctx) {
+    const url = new URL(request.url);
+    if (url.pathname === "/ai/image") {
+      return handleAiImage(request, env);
+    }
+
     if (request.method === "GET") {
       return new Response("Actu Tech Telegram Webhook OK", { status: 200 });
     }
@@ -480,4 +485,56 @@ async function handleMessage(msg, env) {
       );
     }
   }
+}
+
+async function handleAiImage(request, env) {
+  if (request.method !== "POST") {
+    return new Response("Method Not Allowed", { status: 405 });
+  }
+  const expected = String(
+    env.IMAGE_API_SECRET || env.RUNNER_API_SECRET || env.TELEGRAM_WEBHOOK_SECRET || ""
+  ).trim();
+  const auth = request.headers.get("Authorization") || "";
+  const token = auth.startsWith("Bearer ") ? auth.slice(7).trim() : "";
+  if (!expected || token !== expected) {
+    return new Response("Unauthorized", { status: 401 });
+  }
+  if (!env.AI) {
+    return new Response("AI binding unavailable", { status: 503 });
+  }
+
+  let body;
+  try {
+    body = await request.json();
+  } catch {
+    return new Response("Invalid JSON", { status: 400 });
+  }
+  const prompt = String(body?.prompt || "").trim().slice(0, 600);
+  if (!prompt) {
+    return new Response("Prompt required", { status: 400 });
+  }
+  const steps = Math.min(Math.max(Number(body?.steps) || 4, 2), 8);
+
+  let result;
+  try {
+    result = await env.AI.run("@cf/black-forest-labs/flux-1-schnell", { prompt, steps });
+  } catch {
+    result = await env.AI.run("@cf/bytedance/stable-diffusion-xl-lightning", { prompt });
+  }
+
+  if (result && typeof result.image === "string") {
+    const bin = atob(result.image);
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i += 1) {
+      bytes[i] = bin.charCodeAt(i);
+    }
+    return new Response(bytes, {
+      status: 200,
+      headers: { "Content-Type": "image/jpeg", "Cache-Control": "no-store" },
+    });
+  }
+  return new Response(result, {
+    status: 200,
+    headers: { "Content-Type": "image/png", "Cache-Control": "no-store" },
+  });
 }
