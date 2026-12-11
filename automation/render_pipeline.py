@@ -72,6 +72,24 @@ def _resolve_tts_dir(explicit_dir: pathlib.Path | None = None) -> pathlib.Path:
     )
 
 
+def _moving_rms(x: np.ndarray, win: int) -> np.ndarray:
+    """O(N) centered moving RMS (replaces slow O(N*M) np.convolve on large audio buffers)."""
+    w = max(1, int(win))
+    sq = np.asarray(x, dtype=np.float64) ** 2
+    try:
+        from scipy.ndimage import uniform_filter1d
+
+        mean_sq = uniform_filter1d(sq, size=w, mode="constant", cval=0.0)
+    except Exception:
+        cs = np.concatenate(([0.0], np.cumsum(sq, dtype=np.float64)))
+        n = len(sq)
+        half = w // 2
+        idx_r = np.minimum(n, np.arange(n) + (w - half))
+        idx_l = np.maximum(0, np.arange(n) - half)
+        mean_sq = (cs[idx_r] - cs[idx_l]) / float(w)
+    return np.sqrt(np.maximum(0.0, mean_sq) + 1e-12)
+
+
 def _tighten_speech_audio(
     x: np.ndarray,
     max_pause: float = 0.12,
@@ -97,7 +115,7 @@ def _tighten_speech_audio(
         x = x / peak * 0.90
 
     win = max(1, int(0.020 * SR))
-    rms = np.sqrt(np.convolve(x * x, np.ones(win, dtype=np.float32) / win, mode="same") + 1e-12)
+    rms = _moving_rms(x, win).astype(np.float32)
     thresh = max(0.012, 0.022 * float(rms.max()))
     active = rms > thresh
     active_idx = np.where(active)[0]
@@ -220,9 +238,9 @@ def _synthesize_edge_scene(
     for attempt in range(2):
         try:
             try:
-                raw_bounds = asyncio.run(_run(use_wb=True))
+                raw_bounds = asyncio.run(asyncio.wait_for(_run(use_wb=True), timeout=45.0))
             except TypeError:
-                raw_bounds = asyncio.run(_run(use_wb=False))
+                raw_bounds = asyncio.run(asyncio.wait_for(_run(use_wb=False), timeout=45.0))
             if mp3_tmp.exists() and mp3_tmp.stat().st_size > 256:
                 break
             raise RuntimeError("Fichier MP3 Edge TTS vide.")
@@ -601,6 +619,7 @@ def synthesize_tts(
             "engine": engine_used,
             "word_bounds": word_bounds,
         }
+        print(f"[tts] {scene.id} OK ({engine_used}, {dur:.2f}s)", flush=True)
 
     (audio_dir / "info.json").write_text(json.dumps(info, ensure_ascii=False, indent=2), encoding="utf-8")
     return info
@@ -1578,7 +1597,7 @@ def mix_audio(
 
     music = _build_music_bed(n_samples, total, mode)
     win = int(0.28 * SR)
-    rms_env = np.sqrt(np.convolve(voice * voice, np.ones(win) / win, mode="same") + 1e-12)
+    rms_env = _moving_rms(voice, win)
     env = np.minimum(rms_env / 0.14, 1.0)
     duck_amt = 0.28 if mode == "concept" else 0.34
     music *= 1.0 - duck_amt * env
@@ -1711,6 +1730,7 @@ def render_video(
     word_timings_by_scene: dict[str, list[tuple[str, float, float]]] = {
         entry["id"]: compute_word_timings(entry, info) for entry in timeline
     }
+    print(f"[audio] TTS OK ({len(timeline)} scènes, {total_dur:.1f}s) — préparation visuels & mixage…", flush=True)
 
     engine_pref = os.environ.get("RENDER_ENGINE", "html").strip().lower()
     ffmpeg_bin = _find_ffmpeg()
@@ -1736,7 +1756,9 @@ def render_video(
                     storyboard, brand, timeline, word_timings_by_scene, work_dir
                 )
 
+            print(f"[render-html] HTML généré ({html_path.name}), mixage audio…", flush=True)
             mix_path = mix_audio(timeline, scene_events, total_dur, work_dir, mode=storyboard.mode)
+            print(f"[audio] mix.wav prêt ({round(time.time() - t_start, 1)}s)", flush=True)
             if on_progress:
                 on_progress("audio_done", f"{tts_engine_label} + SFX + musique")
                 on_progress("render_start", f"Rendu HTML/GSAP {len(timeline)} scènes ({round(total_dur, 1)}s)…")

@@ -39,6 +39,7 @@ def render_html_to_mp4(
 
     n_frames = max(1, int(round(total_dur * fps)))
     file_url = html_path.resolve().as_uri()
+    print(f"[render-html] Lancement Chromium pour {n_frames} frames ({total_dur:.1f}s)…", flush=True)
 
     with sync_playwright() as p:
         browser = p.chromium.launch(
@@ -60,17 +61,23 @@ def render_html_to_mp4(
             page.goto(file_url, wait_until="load", timeout=45000)
             page.evaluate(
                 """async () => {
-                    if (document.fonts && document.fonts.ready) {
-                        await document.fonts.ready;
-                    }
-                    const imgs = Array.from(document.querySelectorAll('img'));
-                    await Promise.all(imgs.map(im => {
-                        if (im.complete) return Promise.resolve();
-                        return new Promise(res => {
-                            im.addEventListener('load', res, { once: true });
-                            im.addEventListener('error', res, { once: true });
-                        });
-                    }));
+                    const waitAssets = (async () => {
+                        if (document.fonts && document.fonts.ready) {
+                            await document.fonts.ready;
+                        }
+                        const imgs = Array.from(document.querySelectorAll('img'));
+                        await Promise.all(imgs.map(im => {
+                            if (im.complete) return Promise.resolve();
+                            return new Promise(res => {
+                                im.addEventListener('load', res, { once: true });
+                                im.addEventListener('error', res, { once: true });
+                            });
+                        }));
+                    })();
+                    await Promise.race([
+                        waitAssets,
+                        new Promise(res => setTimeout(res, 5000)),
+                    ]);
                 }"""
             )
             has_seek = page.evaluate("() => typeof window.__seek === 'function'")
@@ -113,6 +120,7 @@ def render_html_to_mp4(
                 cv2.imwrite(str(preview_sheet_path), np.hstack(prev_imgs)[:, :, ::-1])
 
             # 2. Stream deterministic frames to FFmpeg
+            print(f"[render-html] {len(tiles)} vignettes QA capturées ({round(time.time() - t_start, 1)}s), encodage vidéo…", flush=True)
             proc = subprocess.Popen(
                 [
                     ffmpeg_bin,
@@ -150,7 +158,7 @@ def render_html_to_mp4(
                         {"format": "jpeg", "quality": 90, "fromSurface": True},
                     )
                     proc.stdin.write(base64.b64decode(shot["data"]))
-                    if k % 120 == 0:
+                    if k % 90 == 0:
                         print(f"[render-html] frame {k}/{n_frames} ({round(time.time() - t_start, 1)}s)", flush=True)
             finally:
                 try:
