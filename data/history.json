@@ -265,36 +265,39 @@
       }
     },
     {
-      "video_id": "20261211-zero-trust",
-      "mode": "concept",
-      "topic": "Architecture Zero Trust et fin des mots de passe",
-      "title": "Pourquoi ton mot de passe ne protège plus rien ! #Shorts",
+      "video_id": "20261211-080000-orjson",
+      "mode": "news",
+      "topic": "Failles non corrigées dans la bibliothèque Python orjson",
+      "title": "238 millions de téléchargements et zéro correctif ! #Shorts",
       "version": 1,
       "status": "pending_approval",
-      "created_at": "2026-12-11T07:22:09.608780+00:00",
-      "updated_at": "2026-12-11T07:27:39.693376+00:00",
-      "topic_id": "zero-trust",
+      "created_at": "2026-12-11T08:00:00.000000+00:00",
+      "updated_at": "2026-12-11T07:30:37.782123+00:00",
       "stats": {
-        "duration_sec": 46.67,
-        "size_mb": 2.09,
-        "frames": 1400,
-        "elapsed_sec": 43.9,
-        "tts_engine": "edge-tts (fr-FR-RemyMultilingualNeural)",
+        "duration_sec": 45.27,
+        "size_mb": 3.01,
+        "frames": 1358,
+        "elapsed_sec": 37.2,
+        "tts_engine": "edge-tts (fr-FR-HenriNeural)",
         "qa_sheet_path": "/home/circleci/project/output/qa_sheet.jpg"
       },
       "qa": {
-        "passed": true,
-        "score": 8,
-        "auto_retried": false,
-        "auto_fixed": [],
-        "blocking": [],
-        "warnings": [
-          "s01 : le kicker affiché est « 1 L'essentiel » au lieu de « CYBERSÉCURITÉ » dans le manifeste.",
-          "s03 : la requête dans la barre de recherche se termine par « ... » (« Architecture Zero Trust... ») bien qu'il reste de la place.",
-          "s06 : dans le sous-titre en bas, le mot-outil « les » (« peut complexifier les ») est mis en emphase orange.",
-          "s07 : le logo Google « G » au centre est peu spécifique par rapport au conseil de double authentification / audit d'accès."
+        "passed": false,
+        "score": 6,
+        "auto_retried": true,
+        "auto_fixed": [
+          "s06: emphasis_word '(vide)' → 'alternative'"
         ],
-        "mean_volume_db": -17.5
+        "blocking": [
+          "Scène s01 : Le mot d'emphase rouge au centre (« critique ») est redondant avec le titre et le kicker et crée une confusion visuelle.",
+          "Scène s01 : Le sous-titre du bas affiche une phrase tronquée avec des points de suspension, masquant potentiellement le texte intégral.",
+          "Scène s02 : Le titre sur l'image affiche « 2026 » alors que le titre du manifeste est « Trail of Bits et OpenAI ».",
+          "Scène s04 : Le texte rouge géant de la vignette « CRITIQUE » crée une surcharge visuelle avec la structure du dossier."
+        ],
+        "warnings": [
+          "Vérifier la cohérence globale de la charte typographique des mots d'emphase rouges."
+        ],
+        "mean_volume_db": -17.0
       }
     }
   ]
