@@ -192,6 +192,13 @@ def _phonetize_for_edge(text: str) -> str:
     out = out.replace(" & ", " et ")
 
     replacements: list[tuple[re.Pattern[str], str]] = [
+        (re.compile(r"\borjson\b", re.IGNORECASE), "O R Ji-sonne"),
+        (re.compile(r"\bJSON\b", re.IGNORECASE), "Ji-sonne"),
+        (re.compile(r"\bYAML\b", re.IGNORECASE), "Yamèle"),
+        (re.compile(r"\bOAuth\b", re.IGNORECASE), "O-Othe"),
+        (re.compile(r"\bJWT\b"), "J W T"),
+        (re.compile(r"\bMFA\b"), "M F A"),
+        (re.compile(r"\bTrail of Bits\b", re.IGNORECASE), "Trèïle of Bits"),
         (re.compile(r"\bcybersécurité\b", re.IGNORECASE), "sibère-sécurité"),
         (re.compile(r"\bcyberattaques?\b", re.IGNORECASE), "sibère-attaque"),
         (re.compile(r"\bcyber\b", re.IGNORECASE), "sibère"),

@@ -229,7 +229,11 @@ def _render_title_sprite(scene: SceneSpec) -> np.ndarray:
     return np.array(img)
 
 
-def _make_logo_tile(logo_path: pathlib.Path | None, fallback_label: str) -> np.ndarray:
+def _make_logo_tile(
+    logo_path: pathlib.Path | None,
+    fallback_label: str,
+    icon_path: pathlib.Path | None = None,
+) -> np.ndarray:
     tile, px, py = _draw_soft_card(156, 156, radius=34, fill=WHITE, shadow_alpha=42, blur=16, pad=26)
     if logo_path and logo_path.is_file():
         try:
@@ -241,6 +245,19 @@ def _make_logo_tile(logo_path: pathlib.Path | None, fallback_label: str) -> np.n
         except Exception:
             pass
     d = ImageDraw.Draw(tile)
+    if icon_path and icon_path.is_file():
+        try:
+            tint = (
+                min(255, int(TERRACOTTA[0] * 0.16 + 218)),
+                min(255, int(TERRACOTTA[1] * 0.16 + 218)),
+                min(255, int(TERRACOTTA[2] * 0.16 + 218)),
+            )
+            d.rounded_rectangle([px + 22, py + 22, px + 134, py + 134], radius=24, fill=(*tint, 255))
+            ico = Image.open(icon_path).convert("RGBA").resize((66, 66), Image.LANCZOS)
+            tile.paste(ico, (px + 45, py + 45), ico)
+            return np.array(tile)
+        except Exception:
+            pass
     d.rounded_rectangle([px + 22, py + 22, px + 134, py + 134], radius=24, fill=(*CARD_DARK, 255))
     lbl = (fallback_label or "AI")[:4].upper()
     f = load_font("inter", 34 if len(lbl) <= 3 else 26, 800)
@@ -333,7 +350,7 @@ def _render_search_bar(query: str, cursor_on: bool = True) -> np.ndarray:
     d = ImageDraw.Draw(card)
     d.ellipse([px + 26, py + 24, px + 46, py + 44], outline=(*MUTED, 255), width=3)
     d.line([(px + 44, py + 42), (px + 52, py + 50)], fill=(*MUTED, 255), width=3)
-    f = load_font("inter", _fit_size(query or "A", 26, 490, 600, 18), 600)
+    f = load_font("inter", _fit_size(query or "A", 26, 500, 600, 16), 600)
     if query:
         d.text((px + 68, py + 22), query, font=f, fill=(*WHITE, 255))
     if cursor_on:
@@ -647,8 +664,10 @@ def _render_cenit_subtitle(words: list[tuple[str, float, float]], t: float) -> n
 
 
 def _guess_brand_slug(storyboard: VideoStoryboard, scene: SceneSpec) -> str:
+    video_hay = f"{storyboard.topic} " + " ".join(f"{s.display} {s.kicker}" for s in storyboard.scenes)
+    video_hay_low = video_hay.lower()
     explicit = str(scene.data.get("brand_logo") or "").strip().lower()
-    if explicit:
+    if explicit and re.search(rf"\b{re.escape(explicit)}\b", video_hay_low):
         return explicit
     hay = f"{storyboard.topic} {scene.display} {scene.kicker}".lower()
     for candidate in (
@@ -656,7 +675,7 @@ def _guess_brand_slug(storyboard: VideoStoryboard, scene: SceneSpec) -> str:
         "docker", "python", "cloudflare", "vercel", "nvidia", "microsoft", "apple",
         "kubernetes", "rust", "react", "linux",
     ):
-        if candidate in hay:
+        if re.search(rf"\b{re.escape(candidate)}\b", hay):
             return candidate
     return ""
 
@@ -723,7 +742,12 @@ def build_concept_renderer(
         animated_frames: list[tuple[float, float, np.ndarray]] | None = None
 
         if sc.type == "hook":
-            tile_sp = _make_logo_tile(logo_path, slug or sc.data.get("mascot_label") or "IA")
+            hook_ico_slug = _pick_icon_slug(str(sc.data.get("icon") or ""), storyboard.topic, sc.display)
+            tile_sp = _make_logo_tile(
+                logo_path,
+                slug or sc.data.get("mascot_label") or "IA",
+                icon_path=get_icon(hook_ico_slug, TERRACOTTA_HEX),
+            )
             elements.append((tile_sp, W / 2, 415, 0.10))
             badge_txt = _smart_truncate(str(sc.data.get("badge_text") or "EN 60 SECONDES"), 24)
             bcard, px, py = _draw_soft_card(300, 56, radius=28, fill=WHITE, shadow_alpha=26, blur=10, pad=16)
@@ -745,7 +769,7 @@ def build_concept_renderer(
             n_items = max(1, min(4, len(raw_items)))
             start_y = 430 if n_items <= 3 else 402
             step_y = 148 if n_items <= 3 else 134
-            max_reveal_t = max(0.9, min(dur - 1.2, dur * 0.72))
+            max_reveal_t = max(0.85, min(dur - 1.5, dur * 0.56))
             for i, it in enumerate(raw_items[:4]):
                 if isinstance(it, dict):
                     t_txt = str(it.get("title") or it.get("label") or f"Point {i + 1}")
@@ -767,7 +791,7 @@ def build_concept_renderer(
             n_items = max(1, min(4, len(raw_items)))
             start_y = 420 if n_items <= 3 else 396
             step_y = 146 if n_items <= 3 else 132
-            max_reveal_t = max(0.9, min(dur - 1.3, dur * 0.68))
+            max_reveal_t = max(0.85, min(dur - 1.5, dur * 0.56))
             for i, it in enumerate(raw_items[:4]):
                 if isinstance(it, dict):
                     t_txt = str(it.get("title") or it.get("label") or f"Étape {i + 1}")
@@ -780,7 +804,7 @@ def build_concept_renderer(
                 ico_slug = _pick_icon_slug(exp_ico, t_txt, s_txt)
                 ico_path = get_icon(ico_slug, acc_hex)
                 row_sp = _render_level_step_card(t_txt, s_txt, ico_path, acc_rgb, frac, fallback_glyph=f"{i + 1}")
-                t_in = 0.22 if n_items == 1 else (0.22 + i * (max_reveal_t - 0.22) / (n_items - 1))
+                t_in = 0.20 if n_items == 1 else (0.20 + i * (max_reveal_t - 0.20) / (n_items - 1))
                 elements.append((row_sp, W / 2, start_y + i * step_y, t_in))
                 events.append((t_in, "ui_click" if i < n_items - 1 else "ding", 0.64))
 
@@ -791,13 +815,13 @@ def build_concept_renderer(
                 fs = load_font("inter", 19, 800)
                 st_clean = _smart_truncate(stamp_txt.upper(), 22)
                 sd.text((sx + (280 - sd.textlength(st_clean, font=fs)) / 2, sy + 12), st_clean, font=fs, fill=(*SAGE_INK, 255))
-                t_st = max(max_reveal_t + 0.35, dur * 0.78)
+                t_st = min(dur - 1.0, max(max_reveal_t + 0.30, dur * 0.68))
                 elements.append((np.array(scard), W / 2, start_y + n_items * step_y + 12, t_st))
                 events.append((t_st, "ui_pop", 0.56))
 
         elif sc.type == "checklist":
             rows = [str(r) for r in (sc.data.get("rows") or [])]
-            query = _smart_truncate(str(sc.data.get("search_query") or sc.data.get("card_title") or storyboard.topic), 32)
+            query = _smart_truncate(str(sc.data.get("search_query") or sc.data.get("card_title") or storyboard.topic), 42)
             type_end = min(1.45, max(0.85, dur * 0.28))
             steps = min(8, max(3, len(query)))
             animated_frames = []
@@ -838,7 +862,7 @@ def build_concept_renderer(
                     b_sp = _render_compare_pill_card(False, bad_lbl, str(sc.data.get("bad_value") or "RISQUE"), ico_bad)
                     t_bad = max(0.95, min(dur - 1.3, dur * 0.48))
                     elements.append((b_sp, W / 2, 705, t_bad))
-                    events.extend([(t_bad, "glitch", 0.56), (t_bad + 0.06, "ui_click", 0.58)])
+                    events.extend([(t_bad, "glitch", 0.40), (t_bad + 0.06, "ui_click", 0.58)])
             else:
                 rows = [str(r) for r in (sc.data.get("rows") or []) if str(r).strip()]
                 if not rows:
@@ -913,7 +937,12 @@ def build_concept_renderer(
                 events.append((bt, "ui_pop" if bi == 0 else "ui_click", 0.60))
 
         else:  # callout or fallback
-            tile_sp = _make_logo_tile(logo_path, slug or "TECH")
+            callout_ico_slug = _pick_icon_slug(str(sc.data.get("icon") or ""), storyboard.topic, sc.display)
+            tile_sp = _make_logo_tile(
+                logo_path,
+                slug or "TECH",
+                icon_path=get_icon(callout_ico_slug, BLUE_HEX),
+            )
             elements.append((tile_sp, W / 2, 415, 0.10))
             line1 = str(sc.data.get("line1") or "").strip()
             line2 = str(sc.data.get("line2") or "").strip()

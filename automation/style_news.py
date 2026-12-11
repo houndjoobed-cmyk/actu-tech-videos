@@ -598,7 +598,18 @@ def build_news_renderer(
                 lead,
                 fallback="alerte",
             )
-            tail = str(sc.data.get("body") or title_words)
+            tail = str(sc.data.get("body") or title_words).strip()
+            if emphasis and emphasis.lower() in tail.lower():
+                stripped = re.sub(rf"\b{re.escape(emphasis)}\b", "", tail, flags=re.IGNORECASE)
+                stripped = re.sub(r"\s+", " ", stripped).strip(" ,:-—")
+                if len(stripped.split()) >= 2:
+                    tail = stripped
+                else:
+                    badge_fb = str(sc.data.get("badge_text") or "").strip()
+                    if badge_fb and emphasis.lower() not in badge_fb.lower():
+                        tail = f"{stripped} • {badge_fb}".strip(" •") if stripped else badge_fb
+                    elif len(storyboard.topic) <= 46 and emphasis.lower() not in storyboard.topic.lower():
+                        tail = storyboard.topic
             hero_sp = _render_hero_text(lead, emphasis, tail)
             t_mid = min(dur - 0.9, max(1.6, dur * 0.52))
             events = [(0.02, "boom", 0.84), (0.38, "shutter", 0.62), (t_mid, "swoosh", 0.48)]
@@ -665,17 +676,17 @@ def build_news_renderer(
             n_cards = max(1, min(3, len(uniq_c)))
             start_y = 435 if n_cards <= 2 else 390
             step_y = 175 if n_cards <= 2 else 160
-            max_t = max(1.0, min(dur - 1.5, dur * 0.56))
+            max_t = max(0.85, min(dur - 1.7, dur * 0.48))
             action_cards: list[tuple[np.ndarray, float, float]] = []
             events = [(0.02, "page", 0.70)]
             for ci, rtxt in enumerate(uniq_c[:3]):
-                t_in = 0.22 if n_cards == 1 else (0.22 + ci * (max_t - 0.22) / (n_cards - 1))
+                t_in = 0.20 if n_cards == 1 else (0.20 + ci * (max_t - 0.20) / (n_cards - 1))
                 action_cards.append((_render_action_card(ci + 1, rtxt), start_y + ci * step_y, t_in))
                 events.append((t_in, "ui_click" if ci % 2 == 0 else "page", 0.64))
 
             stamp_txt = str(sc.data.get("stamp_text") or "VÉRIFIÉ")
             st1 = _render_rubber_stamp(stamp_txt, -10.0)
-            t_stamp = max(max_t + 0.35, min(dur - 0.9, dur * 0.72))
+            t_stamp = max(max_t + 0.25, min(dur - 1.2, dur * 0.58))
             events.extend([(t_stamp, "stamp", 0.85), (t_stamp + 0.03, "boom", 0.70)])
 
             def draw_checklist(t: float, d_dur: float, h=hdr_sp, cs=action_cards, st=st1, ts=t_stamp) -> np.ndarray:
@@ -699,40 +710,55 @@ def build_news_renderer(
 
         if sc.type == "limitation":
             raw_rows = [str(r).strip() for r in (sc.data.get("rows") or []) if str(r).strip()]
-            if not raw_rows:
+            good_lbl = str(sc.data.get("good_label") or "").strip()
+            good_val = str(sc.data.get("good_value") or "").strip()
+            bad_lbl = str(sc.data.get("bad_label") or "").strip()
+            bad_val = str(sc.data.get("bad_value") or "").strip()
+
+            dossier_entries: list[tuple[str, str]] = []
+            if raw_rows:
+                seen: set[str] = set()
+                for idx_r, r in enumerate(raw_rows):
+                    k = r.lower()
+                    if k and k not in seen:
+                        seen.add(k)
+                        sub_d = sc.kicker or "POINT CLÉ" if idx_r == 0 else str(sc.data.get("card_title") or "ANALYSE")
+                        dossier_entries.append((r, sub_d))
+            elif good_lbl or bad_lbl:
+                if good_lbl:
+                    t1 = f"{good_lbl} : {good_val}" if good_val else good_lbl
+                    dossier_entries.append((t1, sc.kicker or "FAIT CONFIRMÉ"))
+                if bad_lbl:
+                    t2 = f"{bad_lbl} : {bad_val}" if bad_val else bad_lbl
+                    dossier_entries.append((t2, str(sc.data.get("card_title") or "RISQUE ACTUEL")))
+
+            if not dossier_entries:
                 items = sc.data.get("items") or []
-                raw_rows = [
-                    str(it.get("title") or it.get("label") or it).strip() if isinstance(it, dict) else str(it).strip()
-                    for it in items
-                ]
-            if not raw_rows:
-                raw_rows = [str(sc.data.get("body") or sc.display).strip()]
+                for idx_it, it in enumerate(items[:2]):
+                    txt_it = str(it.get("title") or it.get("label") or it).strip() if isinstance(it, dict) else str(it).strip()
+                    if txt_it:
+                        sub_it = str(it.get("subtitle") or it.get("sub") or sc.kicker or "ANALYSE") if isinstance(it, dict) else (sc.kicker or "ANALYSE")
+                        dossier_entries.append((txt_it, sub_it))
 
-            unique_rows: list[str] = []
-            seen: set[str] = set()
-            for r in raw_rows:
-                k = r.lower()
-                if k and k not in seen:
-                    seen.add(k)
-                    unique_rows.append(r)
-            if len(unique_rows) == 1:
-                parts = [p.strip() for p in re.split(r"[.;:]\s+", sc.display) if len(p.strip()) > 10]
-                for p in parts:
-                    if p.lower() not in seen:
-                        unique_rows.append(p)
-                        break
+            if not dossier_entries:
+                fallback_txt = str(sc.data.get("body") or sc.display).strip()
+                parts = [p.strip() for p in re.split(r"[.;:]\s+", fallback_txt) if len(p.strip()) > 10]
+                if len(parts) >= 2:
+                    dossier_entries = [(parts[0], sc.kicker or "POINT CLÉ"), (parts[1], str(sc.data.get("card_title") or "ANALYSE"))]
+                else:
+                    dossier_entries = [(fallback_txt, sc.kicker or "POINT CLÉ")]
 
-            c1 = _render_dossier_card("DOSSIER N° 1", unique_rows[0], sc.kicker or "POINT CLÉ", -1.4)
+            c1 = _render_dossier_card("DOSSIER N° 1", dossier_entries[0][0], dossier_entries[0][1], -1.4)
             c2 = (
-                _render_dossier_card("DOSSIER N° 2", unique_rows[1], str(sc.data.get("card_title") or "ANALYSE"), 1.4)
-                if len(unique_rows) > 1
+                _render_dossier_card("DOSSIER N° 2", dossier_entries[1][0], dossier_entries[1][1], 1.4)
+                if len(dossier_entries) > 1
                 else None
             )
             stamp_txt = str(sc.data.get("stamp_text") or "CRITIQUE")
             st1 = _render_rubber_stamp(stamp_txt, -12.0)
 
-            t_c2 = max(1.0, min(dur - 2.0, dur * 0.36))
-            t_stamp = max(t_c2 + 0.45, min(dur - 0.9, dur * 0.66))
+            t_c2 = max(0.85, min(dur - 1.8, dur * 0.34))
+            t_stamp = max(t_c2 + 0.40, min(dur - 1.1, dur * 0.58))
             events = [(0.02, "page", 0.72), (0.20, "glitch", 0.50)]
             if c2 is not None:
                 events.append((t_c2, "page", 0.68))

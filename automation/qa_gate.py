@@ -135,9 +135,28 @@ def audit_storyboard_rules(storyboard: VideoStoryboard, brand: dict[str, Any]) -
     blocking: list[str] = []
 
     use_formal = detect_formal_tone(storyboard)
+    full_video_text = (
+        f"{storyboard.topic} "
+        + " ".join(f"{s.display} {s.kicker}" for s in storyboard.scenes)
+    ).lower()
+
+    # 0. Chapter continuity on s01 in concept mode
+    if storyboard.mode == "concept" and len(storyboard.scenes) >= 2:
+        s01, s02 = storyboard.scenes[0], storyboard.scenes[1]
+        if not str(s01.data.get("chapter") or "").strip():
+            ch2 = str(s02.data.get("chapter") or "").strip()
+            if ch2:
+                s01.data["chapter"] = ch2
+                auto_fixed.append(f"s01: chapitre aligné sur s02 ('{ch2}')")
 
     for sc in storyboard.scenes:
         title_str = " ".join(seg[0] for row in sc.title_lines for seg in row).strip()
+
+        # 0b. Clear off-topic brand_logo when the brand is never discussed in topic/script
+        exp_brand = str(sc.data.get("brand_logo") or "").strip().lower()
+        if exp_brand and not re.search(rf"\b{re.escape(exp_brand)}\b", full_video_text):
+            sc.data["brand_logo"] = ""
+            auto_fixed.append(f"{sc.id}: brand_logo hors-sujet '{exp_brand}' retiré")
 
         # 1. White text on light cream background in concept mode
         if storyboard.mode == "concept" and sc.type != "outro":
@@ -202,14 +221,26 @@ def audit_storyboard_rules(storyboard: VideoStoryboard, brand: dict[str, Any]) -
             if len(sc.data.get("rows") or []) < 2:
                 blocking.append(f"{sc.id}: ranking_bars contient moins de 2 barres comparatives")
 
-        # 4. Concept checklist French search_query guard
+        # 4. Concept checklist French search_query guard & clean length <= 36 chars (no '…')
         if storyboard.mode == "concept" and sc.type == "checklist":
             sq = str(sc.data.get("search_query") or "").strip()
             sq_low = f" {sq.lower()} "
             if (not sq) or any(m in sq_low for m in _ENGLISH_QUERY_MARKERS):
                 new_sq = _make_french_search_query(sc, storyboard)
+                sc.data["search_query"] = new_sq.rstrip("…").strip()
+                auto_fixed.append(f"{sc.id}: search_query anglais/vide '{sq}' → '{sc.data['search_query']}'")
+            elif len(sq) > 36:
+                words = sq.split()
+                trimmed = ""
+                for w in words:
+                    cand = f"{trimmed} {w}".strip()
+                    if len(cand) <= 34:
+                        trimmed = cand
+                    else:
+                        break
+                new_sq = trimmed or sq[:34].strip()
                 sc.data["search_query"] = new_sq
-                auto_fixed.append(f"{sc.id}: search_query anglais/vide '{sq}' → '{new_sq}'")
+                auto_fixed.append(f"{sc.id}: search_query raccourci sans coupure → '{new_sq}'")
 
         # 5. Prevent verbatim subtitle dumps in limitation & callout
         if sc.type == "limitation":
@@ -354,16 +385,21 @@ MANIFESTE DES SCÈNES :
 {json.dumps(manifest, ensure_ascii=False, indent=2)}
 
 VÉRIFIE CES 8 POINTS STRICTS :
-1. Texte tronqué ou coupé par « … » au milieu d'un titre/carte/dossier/polaroid.
-2. Mot d'emphase rouge isolé absurde ou mot-outil vide (ex: « ne », « le », « de » en géant au centre).
+1. Texte tronqué ou coupé par « … » à l'intérieur d'un titre, d'une fiche Dossier, d'une carte ou de la barre de recherche.
+2. Mot d'emphase rouge isolé absurde ou mot-outil vide (ex: « ne », « le », « de » en géant au centre) ou doublon exact titre+mot.
 3. Graphique vide ou incomplet (ex: barre unique sans valeurs ni comparaison dans ranking_bars).
-4. Texte anglais non intentionnel dans l'interface française (ex: requête de recherche anglaise).
-5. Carte principale recopiant mot pour mot toute la phrase du sous-titre du bas au lieu d'un résumé court.
+4. Texte anglais non intentionnel dans l'interface française (ex: requête de recherche anglaise) ou logo de marque hors-sujet (ex: logo Google/Cloudflare sur un sujet généraliste qui n'en parle pas).
+5. Carte ou fiche Dossier principale recopiant mot pour mot toute la phrase du sous-titre du bas au lieu d'un résumé court.
 6. Chevauchement illisible ou contraste texte/fond cassé (texte blanc sur fond crème, etc.).
 7. Faute d'orthographe ou écriture phonétique ridicule (ex: « Guitte-Heub », « Clôde » à l'écran).
 8. Écran noir/cassé ou deux scènes consécutives visuellement identiques.
 
-Note globale sur 10 (`score`). Déclare `passed: false` UNIQUEMENT s'il y a au moins 1 défaut bloquant réel visible sur l'image.
+CONVENTIONS NORMALES DE LA CHARTE (NE PAS SIGNALER COMME ANOMALIE) :
+- Les sous-titres tout en bas s'affichent dynamiquement par tranches de 2 à 3 mots parlés (c'est NORMAL sur une capture fixe qu'une phrase ne soit pas complète tout en bas).
+- En mode `news`, le grand chiffre ou l'année en haut (`2026`, `238M`) au-dessus du journal `Le Quotidien Tech`, ainsi que le tampon rouge (`CRITIQUE`, `PATCHÉ`) sur les fiches Dossier font partie du design normal.
+- En mode `concept`, les vignettes blanches peuvent contenir une icône vectorielle générique si aucune marque spécifique n'est concernée.
+
+Note globale sur 10 (`score`). Déclare `passed: false` UNIQUEMENT s'il y a au moins 1 défaut bloquant réel parmi les points 1 à 8 (jamais sur les conventions normales).
 Si `passed: false`, rédige `fix_instructions` en français clair pour corriger le JSON du storyboard en 1 passe (sans changer le format/sujet).
 
 RÉPONDS STRICTEMENT EN JSON :
