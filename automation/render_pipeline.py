@@ -231,6 +231,7 @@ def _synthesize_elevenlabs_scene(
         json={
             "text": text,
             "model_id": model_id,
+            "language_code": "fr",
             "voice_settings": {
                 "stability": 0.52,
                 "similarity_boost": 0.78,
@@ -286,10 +287,13 @@ def synthesize_tts(
     tts_cfg = (brand or {}).get("tts", {})
     provider = (os.environ.get("TTS_PROVIDER") or tts_cfg.get("provider") or "auto").strip().lower()
     el_key = os.environ.get("ELEVENLABS_API_KEY", "").strip()
+    mode_voice_key = "elevenlabs_voice_news" if storyboard.mode == "news" else "elevenlabs_voice_concept"
+    default_mode_voice = "JBFqnCBsd6RMkjVDRZzb" if storyboard.mode == "news" else "onwK4e9ZLuTAKqWW03F9"
     el_voice = (
         os.environ.get("ELEVENLABS_VOICE_ID")
+        or tts_cfg.get(mode_voice_key)
         or tts_cfg.get("elevenlabs_voice_id")
-        or "onwK4e9ZLuTAKqWW03F9"
+        or default_mode_voice
     ).strip()
     el_model = (
         os.environ.get("ELEVENLABS_MODEL")
@@ -1154,8 +1158,23 @@ def _build_music_bed(n_samples: int, total: float, mode: str) -> np.ndarray:
         try:
             loop = _decode_audio_mono(custom_mp3, _find_ffmpeg()).astype(np.float64)
             if len(loop) > SR:
-                reps = int(math.ceil(n_samples / len(loop)))
-                bed = np.tile(loop, reps)[:n_samples]
+                xf = min(int(1.5 * SR), len(loop) // 4)
+                step = len(loop) - xf
+                bed = np.zeros(n_samples + len(loop), dtype=np.float64)
+                ang = np.linspace(0.0, math.pi / 2.0, xf)
+                fade_in = np.sin(ang)
+                fade_out = np.cos(ang)
+                pos = 0
+                first = True
+                while pos < n_samples:
+                    seg = loop.copy()
+                    if not first and xf > 0:
+                        seg[:xf] *= fade_in
+                        bed[pos : pos + xf] *= fade_out
+                    bed[pos : pos + len(seg)] += seg
+                    pos += step
+                    first = False
+                bed = bed[:n_samples]
                 pk = float(np.abs(bed).max())
                 return bed / max(pk, 1e-9) * 0.75
         except Exception as exc:

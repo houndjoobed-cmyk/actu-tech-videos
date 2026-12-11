@@ -12,6 +12,8 @@
     "provider": "auto",
     "elevenlabs_model": "eleven_flash_v2_5",
     "elevenlabs_voice_id": "onwK4e9ZLuTAKqWW03F9",
+    "elevenlabs_voice_news": "JBFqnCBsd6RMkjVDRZzb",
+    "elevenlabs_voice_concept": "onwK4e9ZLuTAKqWW03F9",
     "edge_voice": "fr-FR-RemyMultilingualNeural",
     "edge_rate": "+6%",
     "edge_pitch": "+0Hz",
