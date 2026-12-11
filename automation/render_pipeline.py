@@ -30,8 +30,8 @@ import engine as E  # noqa: E402
 from automation.schema import SceneSpec, VideoStoryboard  # noqa: E402
 
 SR = 44100
-PAD_IN = 0.18
-PAD_OUT = 0.14
+PAD_IN = 0.04
+PAD_OUT = 0.06
 
 COLOR_MAP: dict[str, tuple[int, int, int]] = {
     "ink": E.INK,
@@ -72,17 +72,113 @@ def _resolve_tts_dir(explicit_dir: pathlib.Path | None = None) -> pathlib.Path:
     )
 
 
-def _compute_speech_bounds(x: np.ndarray) -> tuple[np.ndarray, float, float]:
+def _tighten_speech_audio(
+    x: np.ndarray,
+    max_pause: float = 0.12,
+    target_pause: float = 0.07,
+) -> tuple[np.ndarray, float, float, Callable[[float], float]]:
+    """Polish voice (HPF + gentle leveling), trim leading/trailing silence, and compress dead pauses."""
+    x = x.astype(np.float32, copy=True)
+    if len(x) < int(0.05 * SR):
+        return x, 0.01, max(0.05, len(x) / SR - 0.01), (lambda t: max(0.0, t))
+
+    try:
+        sos = ss.butter(2, 85.0, btype="highpass", fs=SR, output="sos")
+        x = ss.sosfiltfilt(sos, x).astype(np.float32)
+    except Exception:
+        pass
+
     peak = float(np.abs(x).max())
     if peak > 1e-6:
-        x = x / peak * 0.9
-    env = np.convolve(np.abs(x), np.ones(441) / 441, mode="same")
-    idx = np.where(env > 0.03 * float(env.max() + 1e-9))[0]
-    if len(idx) > 0:
-        s0, s1 = float(idx[0] / SR), float(idx[-1] / SR)
-    else:
-        s0, s1 = 0.05, max(0.2, len(x) / SR - 0.05)
-    return x, s0, s1
+        x = x / peak * 0.92
+    x = (np.tanh(x * 1.30) / math.tanh(1.30)).astype(np.float32)
+    peak = float(np.abs(x).max())
+    if peak > 1e-6:
+        x = x / peak * 0.90
+
+    win = max(1, int(0.020 * SR))
+    rms = np.sqrt(np.convolve(x * x, np.ones(win, dtype=np.float32) / win, mode="same") + 1e-12)
+    thresh = max(0.012, 0.022 * float(rms.max()))
+    active = rms > thresh
+    active_idx = np.where(active)[0]
+    if len(active_idx) == 0:
+        return x, 0.02, max(0.15, len(x) / SR - 0.02), (lambda t: max(0.0, t))
+
+    lead_pad = int(0.014 * SR)
+    trail_pad = int(0.022 * SR)
+    s_lead = max(0, int(active_idx[0]) - lead_pad)
+    e_trail = min(len(x), int(active_idx[-1]) + trail_pad)
+
+    max_p_samp = max(int(0.05 * SR), int(max_pause * SR))
+    tgt_p_samp = max(int(0.02 * SR), min(max_p_samp - 1, int(target_pause * SR)))
+    half_p = tgt_p_samp // 2
+
+    # Identify internal silent gaps > max_pause inside [s_lead, e_trail]
+    cuts: list[tuple[int, int]] = []
+    in_gap = False
+    gap_start = 0
+    for i in range(s_lead, e_trail):
+        if not active[i]:
+            if not in_gap:
+                in_gap = True
+                gap_start = i
+        else:
+            if in_gap:
+                if (i - gap_start) > max_p_samp:
+                    c0 = gap_start + half_p
+                    c1 = i - (tgt_p_samp - half_p)
+                    if c1 > c0 + int(0.015 * SR):
+                        cuts.append((c0, c1))
+                in_gap = False
+
+    # Build kept sample intervals [(orig_a, orig_b, new_a), ...]
+    segments: list[tuple[int, int, int]] = []
+    chunks: list[np.ndarray] = []
+    cur = s_lead
+    new_pos = 0
+    xf_len = int(0.010 * SR)
+    for c0, c1 in cuts:
+        if c0 > cur:
+            seg = x[cur:c0].copy()
+            if len(chunks) > 0 and len(seg) > xf_len:
+                seg[:xf_len] *= np.linspace(0.0, 1.0, xf_len, dtype=np.float32)
+            if len(seg) > xf_len:
+                seg[-xf_len:] *= np.linspace(1.0, 0.0, xf_len, dtype=np.float32)
+            segments.append((cur, c0, new_pos))
+            chunks.append(seg)
+            new_pos += len(seg)
+        cur = c1
+
+    if e_trail > cur:
+        seg = x[cur:e_trail].copy()
+        if len(chunks) > 0 and len(seg) > xf_len:
+            seg[:xf_len] *= np.linspace(0.0, 1.0, xf_len, dtype=np.float32)
+        segments.append((cur, e_trail, new_pos))
+        chunks.append(seg)
+        new_pos += len(seg)
+
+    if not chunks:
+        return x, 0.01, max(0.15, len(x) / SR - 0.01), (lambda t: max(0.0, t))
+
+    out = np.concatenate(chunks).astype(np.float32)
+    edge_f = min(int(0.008 * SR), len(out) // 4)
+    if edge_f > 2:
+        out[:edge_f] *= np.linspace(0.0, 1.0, edge_f, dtype=np.float32)
+        out[-edge_f:] *= np.linspace(1.0, 0.0, edge_f, dtype=np.float32)
+
+    dur = float(len(out) / SR)
+    seg_times = [(a / SR, b / SR, na / SR) for a, b, na in segments]
+
+    def remap_t(orig_sec: float) -> float:
+        for oa, ob, na in seg_times:
+            if orig_sec <= oa:
+                return max(0.0, na)
+            if orig_sec <= ob:
+                return min(dur, na + (orig_sec - oa))
+        last_oa, last_ob, last_na = seg_times[-1]
+        return min(dur, last_na + (last_ob - last_oa))
+
+    return out, 0.012, max(0.05, dur - 0.015), remap_t
 
 
 def _synthesize_edge_scene(
@@ -92,20 +188,41 @@ def _synthesize_edge_scene(
     pitch: str,
     wav_out: pathlib.Path,
     ffmpeg_bin: str,
-) -> tuple[float, float, float]:
-    """Synthesize one scene with Microsoft Edge TTS (natural French + English tech terms)."""
+    max_pause: float = 0.12,
+    target_pause: float = 0.07,
+) -> tuple[float, float, float, list[tuple[str, float, float]]]:
+    """Synthesize one scene with Microsoft Edge TTS, trim dead gaps, and capture WordBoundary timings."""
     import edge_tts
 
     mp3_tmp = wav_out.with_suffix(".tmp.mp3")
 
-    async def _run() -> None:
-        comm = edge_tts.Communicate(text, voice=voice, rate=rate, pitch=pitch)
-        await comm.save(str(mp3_tmp))
+    async def _run(use_wb: bool = True) -> list[tuple[str, float, float]]:
+        bounds_raw: list[tuple[str, float, float]] = []
+        kwargs: dict[str, Any] = {"voice": voice, "rate": rate, "pitch": pitch}
+        if use_wb:
+            kwargs["boundary"] = "WordBoundary"
+        comm = edge_tts.Communicate(text, **kwargs)
+        with open(mp3_tmp, "wb") as fh:
+            async for chunk in comm.stream():
+                ctype = chunk.get("type")
+                if ctype == "audio" and chunk.get("data"):
+                    fh.write(chunk["data"])
+                elif ctype == "WordBoundary":
+                    wtxt = str(chunk.get("text") or "").strip()
+                    if wtxt:
+                        off = float(chunk.get("offset", 0)) / 1e7
+                        dur_w = float(chunk.get("duration", 0)) / 1e7
+                        bounds_raw.append((wtxt, off, off + max(0.04, dur_w)))
+        return bounds_raw
 
     last_err: Exception | None = None
+    raw_bounds: list[tuple[str, float, float]] = []
     for attempt in range(2):
         try:
-            asyncio.run(_run())
+            try:
+                raw_bounds = asyncio.run(_run(use_wb=True))
+            except TypeError:
+                raw_bounds = asyncio.run(_run(use_wb=False))
             if mp3_tmp.exists() and mp3_tmp.stat().st_size > 256:
                 break
             raise RuntimeError("Fichier MP3 Edge TTS vide.")
@@ -145,9 +262,14 @@ def _synthesize_edge_scene(
     x = samples.astype(np.float32) / 32767.0
     if float(np.abs(x).max()) <= 1e-5:
         raise RuntimeError("Audio Edge TTS silencieux.")
-    x, s0, s1 = _compute_speech_bounds(x)
+    x, s0, s1, remap_t = _tighten_speech_audio(x, max_pause=max_pause, target_pause=target_pause)
+    remapped_bounds: list[tuple[str, float, float]] = []
+    for wtxt, ba, bb in raw_bounds:
+        na = remap_t(ba)
+        nb = max(na + 0.04, remap_t(bb))
+        remapped_bounds.append((wtxt, round(na, 4), round(nb, 4)))
     wf.write(str(wav_out), SR, (np.clip(x, -1.0, 1.0) * 32767).astype(np.int16))
-    return float(len(x) / SR), s0, s1
+    return float(len(x) / SR), s0, s1, remapped_bounds
 
 
 _PIPER_PHONETICS: list[tuple[re.Pattern[str], str]] = [
@@ -260,6 +382,8 @@ def _synthesize_piper_scene(
     voice: Any,
     syn: Any,
     wav_out: pathlib.Path,
+    max_pause: float = 0.12,
+    target_pause: float = 0.07,
 ) -> tuple[float, float, float]:
     """Synthesize one scene with local Piper TTS (offline fallback)."""
     parts: list[np.ndarray] = []
@@ -269,7 +393,7 @@ def _synthesize_piper_scene(
         sr = chunk.sample_rate
         if len(arr) > 0:
             parts.append(arr)
-            parts.append(np.zeros(int(0.14 * sr), dtype=np.float32))
+            parts.append(np.zeros(int(0.08 * sr), dtype=np.float32))
 
     if not parts:
         x = np.zeros(int(1.5 * SR), dtype=np.float32)
@@ -277,7 +401,7 @@ def _synthesize_piper_scene(
     else:
         raw = np.concatenate(parts[:-1]) if len(parts) > 1 else parts[0]
         x = ss.resample_poly(raw, SR, sr).astype(np.float32)
-        x, s0, s1 = _compute_speech_bounds(x)
+        x, s0, s1, _ = _tighten_speech_audio(x, max_pause=max_pause, target_pause=target_pause)
 
     wf.write(str(wav_out), SR, (np.clip(x, -1.0, 1.0) * 32767).astype(np.int16))
     return float(len(x) / SR), s0, s1
@@ -290,6 +414,8 @@ def _synthesize_elevenlabs_scene(
     api_key: str,
     wav_out: pathlib.Path,
     ffmpeg_bin: str,
+    max_pause: float = 0.12,
+    target_pause: float = 0.07,
 ) -> tuple[float, float, float]:
     """Synthesize one scene with ElevenLabs API (eleven_flash_v2_5 = 0.5 credit/char)."""
     import requests
@@ -307,7 +433,7 @@ def _synthesize_elevenlabs_scene(
             "model_id": model_id,
             "language_code": "fr",
             "voice_settings": {
-                "stability": 0.52,
+                "stability": 0.48,
                 "similarity_boost": 0.78,
             },
         },
@@ -346,7 +472,7 @@ def _synthesize_elevenlabs_scene(
     x = samples.astype(np.float32) / 32767.0
     if float(np.abs(x).max()) <= 1e-5:
         raise RuntimeError("Audio ElevenLabs silencieux.")
-    x, s0, s1 = _compute_speech_bounds(x)
+    x, s0, s1, _ = _tighten_speech_audio(x, max_pause=max_pause, target_pause=target_pause)
     wf.write(str(wav_out), SR, (np.clip(x, -1.0, 1.0) * 32767).astype(np.int16))
     return float(len(x) / SR), s0, s1
 
@@ -382,8 +508,17 @@ def synthesize_tts(
         or tts_cfg.get("edge_voice")
         or default_edge_voice
     ).strip()
-    edge_rate = (os.environ.get("EDGE_TTS_RATE") or tts_cfg.get("edge_rate") or "+8%").strip()
+    edge_rate_key = "edge_rate_news" if storyboard.mode == "news" else "edge_rate_concept"
+    default_edge_rate = "+10%" if storyboard.mode == "news" else "+13%"
+    edge_rate = (
+        os.environ.get("EDGE_TTS_RATE")
+        or tts_cfg.get(edge_rate_key)
+        or tts_cfg.get("edge_rate")
+        or default_edge_rate
+    ).strip()
     edge_pitch = (os.environ.get("EDGE_TTS_PITCH") or tts_cfg.get("edge_pitch") or "+0Hz").strip()
+    max_pause = 0.16 if storyboard.mode == "news" else 0.11
+    target_pause = 0.09 if storyboard.mode == "news" else 0.06
 
     audio_dir = work_dir / "audio"
     audio_dir.mkdir(parents=True, exist_ok=True)
@@ -402,7 +537,7 @@ def synthesize_tts(
                 str(model_dir / "fr_FR-siwis-medium.onnx"),
                 config_path=str(model_dir / "fr_FR-siwis-medium.onnx.json"),
             )
-            piper_syn = SynthesisConfig(length_scale=0.90, noise_scale=0.60, noise_w_scale=0.70)
+            piper_syn = SynthesisConfig(length_scale=0.88, noise_scale=0.60, noise_w_scale=0.70)
         return piper_voice, piper_syn
 
     info: dict[str, dict[str, Any]] = {}
@@ -412,6 +547,7 @@ def synthesize_tts(
     for scene in storyboard.scenes:
         wav_out = audio_dir / f"{scene.id}.wav"
         engine_used = ""
+        word_bounds: list[tuple[str, float, float]] = []
         if not el_disabled:
             try:
                 dur, s0, s1 = _synthesize_elevenlabs_scene(
@@ -421,6 +557,8 @@ def synthesize_tts(
                     api_key=el_key,
                     wav_out=wav_out,
                     ffmpeg_bin=ffmpeg_bin,
+                    max_pause=max_pause,
+                    target_pause=target_pause,
                 )
                 engine_used = "elevenlabs"
             except Exception as exc:
@@ -429,13 +567,15 @@ def synthesize_tts(
 
         if not engine_used and not edge_disabled:
             try:
-                dur, s0, s1 = _synthesize_edge_scene(
+                dur, s0, s1, word_bounds = _synthesize_edge_scene(
                     text=_phonetize_for_edge(scene.display),
                     voice=edge_voice,
                     rate=edge_rate,
                     pitch=edge_pitch,
                     wav_out=wav_out,
                     ffmpeg_bin=ffmpeg_bin,
+                    max_pause=max_pause,
+                    target_pause=target_pause,
                 )
                 engine_used = "edge"
             except Exception as exc:
@@ -445,7 +585,12 @@ def synthesize_tts(
         if not engine_used:
             pv, psyn = _ensure_piper()
             dur, s0, s1 = _synthesize_piper_scene(
-                _phonetize_for_piper(scene.display), pv, psyn, wav_out
+                _phonetize_for_piper(scene.display),
+                pv,
+                psyn,
+                wav_out,
+                max_pause=max_pause,
+                target_pause=target_pause,
             )
             engine_used = "piper"
 
@@ -454,6 +599,7 @@ def synthesize_tts(
             "speech_start": s0,
             "speech_end": s1,
             "engine": engine_used,
+            "word_bounds": word_bounds,
         }
 
     (audio_dir / "info.json").write_text(json.dumps(info, ensure_ascii=False, indent=2), encoding="utf-8")
@@ -480,17 +626,48 @@ def _spoken_weight(word: str) -> int:
     return max(weight, 1)
 
 
-def compute_word_timings(scene_entry: dict[str, Any], info: dict[str, dict[str, float]]) -> list[tuple[str, float, float]]:
+def compute_word_timings(scene_entry: dict[str, Any], info: dict[str, dict[str, Any]]) -> list[tuple[str, float, float]]:
     disp = re.sub(r"(\d) (%|\$|€|000)", lambda m: m.group(1) + "\u00a0" + m.group(2), scene_entry["disp"])
     disp = disp.replace(" :", "\u00a0:")
     ws = [w for w in disp.split(" ") if w]
     if not ws:
-        return [("", scene_entry["vt"], scene_entry["D"] - PAD_OUT)]
+        return [("", scene_entry["vt"], max(scene_entry["vt"] + 0.1, scene_entry["D"] - 0.05))]
+
+    sid = scene_entry["id"]
+    bounds: list[tuple[str, float, float]] = list(info[sid].get("word_bounds") or [])
+    if len(bounds) == len(ws):
+        return [
+            (w, scene_entry["vt"] + float(a), scene_entry["vt"] + max(float(a) + 0.04, float(b)))
+            for w, (_, a, b) in zip(ws, bounds)
+        ]
+
     weights = [_spoken_weight(w) for w in ws]
     tot = max(sum(weights), 1)
-    sid = scene_entry["id"]
-    i0 = info[sid]["speech_start"]
-    i1 = max(i0 + 0.1, info[sid]["speech_end"])
+    if len(bounds) >= 2:
+        # Map cumulative display weights monotonically over real spoken WordBoundary timestamps
+        b_times_x = [0.0]
+        b_times_y = [float(bounds[0][1])]
+        b_weights = [_spoken_weight(bw[0]) for bw in bounds]
+        b_tot = max(sum(b_weights), 1)
+        acc_b = 0.0
+        for (_, _, bb), bwt in zip(bounds, b_weights):
+            acc_b += bwt
+            b_times_x.append(acc_b / b_tot)
+            b_times_y.append(float(bb))
+
+        out_wb: list[tuple[str, float, float]] = []
+        acc = 0.0
+        for w, wt in zip(ws, weights):
+            u0 = acc / tot
+            u1 = (acc + wt) / tot
+            t0 = float(np.interp(u0, b_times_x, b_times_y))
+            t1 = float(np.interp(u1, b_times_x, b_times_y))
+            out_wb.append((w, scene_entry["vt"] + t0, scene_entry["vt"] + max(t0 + 0.04, t1)))
+            acc += wt
+        return out_wb
+
+    i0 = float(info[sid]["speech_start"])
+    i1 = max(i0 + 0.1, float(info[sid]["speech_end"]))
     out: list[tuple[str, float, float]] = []
     acc = 0
     for w, wt in zip(ws, weights):
@@ -1193,6 +1370,43 @@ def _decode_audio_mono(path: pathlib.Path, ffmpeg_bin: str) -> np.ndarray:
     return np.frombuffer(proc.stdout, dtype=np.float32).copy()
 
 
+_SFX_MAX_SEC: dict[str, float] = {
+    "ui_click": 0.14,
+    "ui_pop": 0.18,
+    "pop_soft": 0.22,
+    "swoosh": 0.24,
+    "whoosh": 0.24,
+    "whip": 0.20,
+    "typing": 0.28,
+    "page": 0.34,
+    "shutter": 0.32,
+    "stamp": 0.34,
+    "ding": 0.52,
+    "boom": 0.68,
+    "glitch": 0.12,
+}
+
+
+def _trim_sfx(arr: np.ndarray, max_sec: float) -> np.ndarray:
+    pk = float(np.abs(arr).max())
+    if pk <= 1e-6:
+        return arr
+    active = np.where(np.abs(arr) > 0.015 * pk)[0]
+    if len(active) > 0:
+        s0 = max(0, int(active[0]) - int(0.002 * SR))
+        arr = arr[s0:]
+    max_s = max(int(0.04 * SR), int(max_sec * SR))
+    if len(arr) > max_s:
+        arr = arr[:max_s].copy()
+        f_len = max(16, int(0.32 * len(arr)))
+        ang = np.linspace(0.0, math.pi / 2.0, f_len, dtype=np.float32)
+        arr[-f_len:] *= np.cos(ang)
+    pk2 = float(np.abs(arr).max())
+    if pk2 > 1e-6:
+        arr = arr / pk2 * 0.78
+    return arr
+
+
 def _build_sfx_cache() -> dict[str, np.ndarray]:
     ffmpeg_bin = _find_ffmpeg()
     sfx_dir = REPO_ROOT / "assets" / "sfx"
@@ -1206,10 +1420,7 @@ def _build_sfx_cache() -> dict[str, np.ndarray]:
         if mp3.is_file():
             try:
                 arr = _decode_audio_mono(mp3, ffmpeg_bin)
-                pk = float(np.abs(arr).max())
-                if pk > 1e-6:
-                    arr = arr / pk * 0.78
-                cache[name] = arr
+                cache[name] = _trim_sfx(arr, _SFX_MAX_SEC.get(name, 0.30))
             except Exception as exc:
                 print(f"[sfx] failed to load {mp3.name}: {exc}", flush=True)
 
@@ -1366,19 +1577,22 @@ def mix_audio(
                 fx[o : o + len(sx)] += sx[: n_samples - o]
 
     music = _build_music_bed(n_samples, total, mode)
-    win = int(0.12 * SR)
-    env = np.convolve(np.abs(voice), np.ones(win) / win, mode="same")
-    env = np.minimum(env / 0.14, 1.0)
-    music *= 1.0 - 0.62 * env
+    win = int(0.28 * SR)
+    rms_env = np.sqrt(np.convolve(voice * voice, np.ones(win) / win, mode="same") + 1e-12)
+    env = np.minimum(rms_env / 0.14, 1.0)
+    duck_amt = 0.28 if mode == "concept" else 0.34
+    music *= 1.0 - duck_amt * env
 
     fade = np.ones(n_samples)
-    f_in = min(int(0.8 * SR), n_samples)
-    f_out = min(int(1.4 * SR), n_samples)
+    f_in = min(int(0.45 * SR), n_samples)
+    f_out = min(int(1.0 * SR), n_samples)
     fade[:f_in] = np.linspace(0, 1, f_in)
     fade[-f_out:] = np.linspace(1, 0, f_out)
     music *= fade
 
-    mix = voice * 1.0 + fx * 0.68 + music * 0.14
+    fx_gain = 0.44 if mode == "concept" else 0.52
+    music_gain = 0.24 if mode == "concept" else 0.20
+    mix = voice * 1.0 + fx * fx_gain + music * music_gain
     mix = np.tanh(mix * 1.15) / np.tanh(1.15)
     mix = mix / (np.abs(mix).max() + 1e-9) * 0.92
     st = np.stack([mix, mix], axis=1)
@@ -1474,10 +1688,12 @@ def render_video(
     else:
         tts_engine_label = f"mix ({'+'.join(sorted(engines))})"
 
+    pad_in = 0.03 if storyboard.mode == "concept" else 0.05
+    pad_out = 0.05 if storyboard.mode == "concept" else 0.08
     timeline: list[dict[str, Any]] = []
     cur_t = 0.0
     for scene in storyboard.scenes:
-        dur = info[scene.id]["dur"] + PAD_IN + PAD_OUT
+        dur = info[scene.id]["dur"] + pad_in + pad_out
         timeline.append(
             {
                 "id": scene.id,
@@ -1485,7 +1701,7 @@ def render_video(
                 "D": dur,
                 "tts": scene.tts,
                 "disp": scene.display,
-                "vt": PAD_IN,
+                "vt": pad_in,
                 "scene": scene,
             }
         )

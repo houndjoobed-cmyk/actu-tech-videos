@@ -694,6 +694,24 @@ def _guess_brand_slug(storyboard: VideoStoryboard, scene: SceneSpec) -> str:
     return ""
 
 
+def _snap_to_word(
+    target_t: float,
+    words: list[tuple[str, float, float]],
+    max_shift: float = 0.28,
+) -> float:
+    """Snap a reveal/SFX timestamp onto the closest spoken word onset within ±max_shift."""
+    if not words:
+        return max(0.03, target_t)
+    best_t = target_t
+    best_dist = max_shift + 1e-6
+    for _, wa, _ in words:
+        d = abs(float(wa) - target_t)
+        if d < best_dist:
+            best_dist = d
+            best_t = float(wa)
+    return max(0.03, best_t if best_dist <= max_shift else target_t)
+
+
 def build_concept_renderer(
     storyboard: VideoStoryboard,
     brand: dict[str, Any],
@@ -725,16 +743,17 @@ def build_concept_renderer(
     scene_drawers: dict[str, Callable[[np.ndarray, float, float], None]] = {}
     scene_events: dict[str, list[tuple[float, str, float]]] = {}
     n_scenes = len(timeline)
+    prev_ch_num = ""
 
     for idx, entry in enumerate(timeline):
         sc: SceneSpec = entry["scene"]
         sid = sc.id
         dur = float(entry["D"])
-        events: list[tuple[float, str, float]] = [(0.02, "swoosh", 0.56)]
+        words = word_timings_by_scene.get(sid, [])
 
         if sc.type == "outro":
             outro_items = _render_outro_sprites(brand)
-            events = [(0.04, "ding", 0.68), (0.28, "ui_pop", 0.55), (0.65, "ui_click", 0.45)]
+            events = [(0.03, "ding", 0.56), (0.28, "ui_pop", 0.45), (0.62, "ui_click", 0.38)]
 
             def draw_outro(fr: np.ndarray, t: float, d_dur: float, items=outro_items) -> None:
                 for i, (sp, cx, cy) in enumerate(items):
@@ -747,6 +766,11 @@ def build_concept_renderer(
             continue
 
         ch_num, ch_label = _extract_chapter(sc, idx, n_scenes)
+        chapter_changed = (idx == 0) or (ch_num != prev_ch_num)
+        prev_ch_num = ch_num
+        events: list[tuple[float, str, float]] = (
+            [(0.01, "swoosh", 0.42)] if chapter_changed else [(0.01, "pop_soft", 0.24)]
+        )
         chapter_sp = _render_chapter_pill(ch_num, ch_label)
         title_sp = _render_title_sprite(sc)
         slug = _guess_brand_slug(storyboard, sc)
@@ -762,20 +786,22 @@ def build_concept_renderer(
                 slug or sc.data.get("mascot_label") or "IA",
                 icon_path=get_icon(hook_ico_slug, TERRACOTTA_HEX),
             )
-            elements.append((tile_sp, W / 2, 415, 0.10))
+            t_tile = _snap_to_word(0.08, words, 0.18)
+            elements.append((tile_sp, W / 2, 415, t_tile))
             badge_txt = _smart_truncate(str(sc.data.get("badge_text") or "EN 60 SECONDES"), 24)
             bcard, px, py = _draw_soft_card(300, 56, radius=28, fill=WHITE, shadow_alpha=26, blur=10, pad=16)
             bd = ImageDraw.Draw(bcard)
             fb = load_font("inter", 21, 700)
             bd.text((px + (300 - bd.textlength(badge_txt, font=fb)) / 2, py + 14), badge_txt, font=fb, fill=(*TERRACOTTA, 255))
-            elements.append((np.array(bcard), W / 2, 558, 0.28))
+            t_badge = _snap_to_word(0.28, words)
+            elements.append((np.array(bcard), W / 2, 558, t_badge))
 
             sub_card_txt = _smart_truncate(str(sc.data.get("hook_sub") or storyboard.topic), 64)
             ico_hook = get_icon(_pick_icon_slug(str(sc.data.get("icon") or ""), sub_card_txt, ""), BLUE_HEX)
             ctx_sp = _render_ui_row_card(sub_card_txt, "", ico_hook, BLUE_ACC, fallback_glyph="•")
-            t_ctx = min(max(0.85, dur * 0.36), max(0.95, dur - 1.4))
+            t_ctx = _snap_to_word(min(max(0.85, dur * 0.36), max(0.95, dur - 1.4)), words)
             elements.append((ctx_sp, W / 2, 710, t_ctx))
-            events.extend([(0.12, "ui_pop", 0.65), (0.30, "ding", 0.56), (t_ctx, "ui_click", 0.52)])
+            events.extend([(t_tile, "ui_pop", 0.48), (t_badge, "ding", 0.44), (t_ctx, "ui_click", 0.40)])
 
         elif sc.type == "cards4":
             raw_items = sc.data.get("items") or []
@@ -795,9 +821,10 @@ def build_concept_renderer(
                 ico_slug = _pick_icon_slug(exp_ico, t_txt, s_txt)
                 ico_path = get_icon(ico_slug, acc_hex)
                 row_sp = _render_ui_row_card(t_txt, s_txt, ico_path, acc_rgb, fallback_glyph=f"{i + 1}")
-                t_in = 0.22 if n_items == 1 else (0.22 + i * (max_reveal_t - 0.22) / (n_items - 1))
+                base_t = 0.20 if n_items == 1 else (0.20 + i * (max_reveal_t - 0.20) / (n_items - 1))
+                t_in = _snap_to_word(base_t, words)
                 elements.append((row_sp, W / 2, start_y + i * step_y, t_in))
-                events.append((t_in, "ui_pop" if i % 2 == 0 else "ui_click", 0.62))
+                events.append((t_in, "ui_pop" if i % 2 == 0 else "ui_click", 0.46))
 
         elif sc.type == "levels":
             raw_items = sc.data.get("items") or []
@@ -818,9 +845,10 @@ def build_concept_renderer(
                 ico_slug = _pick_icon_slug(exp_ico, t_txt, s_txt)
                 ico_path = get_icon(ico_slug, acc_hex)
                 row_sp = _render_level_step_card(t_txt, s_txt, ico_path, acc_rgb, frac, fallback_glyph=f"{i + 1}")
-                t_in = 0.20 if n_items == 1 else (0.20 + i * (max_reveal_t - 0.20) / (n_items - 1))
+                base_t = 0.20 if n_items == 1 else (0.20 + i * (max_reveal_t - 0.20) / (n_items - 1))
+                t_in = _snap_to_word(base_t, words)
                 elements.append((row_sp, W / 2, start_y + i * step_y, t_in))
-                events.append((t_in, "ui_click" if i < n_items - 1 else "ding", 0.64))
+                events.append((t_in, "ui_click" if i < n_items - 1 else "ding", 0.46))
 
             stamp_txt = str(sc.data.get("stamp_text") or "").strip()
             if stamp_txt and n_items <= 3:
@@ -829,31 +857,32 @@ def build_concept_renderer(
                 fs = load_font("inter", 19, 800)
                 st_clean = _smart_truncate(stamp_txt.upper(), 22)
                 sd.text((sx + (280 - sd.textlength(st_clean, font=fs)) / 2, sy + 12), st_clean, font=fs, fill=(*SAGE_INK, 255))
-                t_st = min(dur - 1.0, max(max_reveal_t + 0.30, dur * 0.68))
+                t_st = _snap_to_word(min(dur - 1.0, max(max_reveal_t + 0.30, dur * 0.68)), words)
                 elements.append((np.array(scard), W / 2, start_y + n_items * step_y + 12, t_st))
-                events.append((t_st, "ui_pop", 0.56))
+                events.append((t_st, "ui_pop", 0.42))
 
         elif sc.type == "checklist":
             rows = [str(r) for r in (sc.data.get("rows") or [])]
             query = _smart_truncate(str(sc.data.get("search_query") or sc.data.get("card_title") or storyboard.topic), 42)
-            type_end = min(1.45, max(0.85, dur * 0.28))
+            type_end = min(1.35, max(0.80, dur * 0.28))
             steps = min(8, max(3, len(query)))
             animated_frames = []
             for k in range(1, steps + 1):
                 q_len = max(1, int(round(len(query) * k / steps)))
-                t_k = 0.14 + (k - 1) * ((type_end - 0.14) / max(1, steps - 1))
+                t_k = 0.10 + (k - 1) * ((type_end - 0.10) / max(1, steps - 1))
                 animated_frames.append((t_k, 420.0, _render_search_bar(query[:q_len], True)))
-            events.extend([(0.16, "typing", 0.68), (0.55, "typing", 0.55), (type_end + 0.05, "ui_click", 0.64)])
+            events.extend([(0.12, "typing", 0.50), (type_end + 0.04, "ui_click", 0.46)])
 
             ico_check = get_icon("check", SAGE_HEX)
             n_rows = max(1, min(3, len(rows)))
-            t0 = type_end + 0.20
-            t1 = max(t0 + 0.3, min(dur - 1.2, dur * 0.74))
+            t0 = type_end + 0.18
+            t1 = max(t0 + 0.3, min(dur - 1.2, dur * 0.66))
             for i, r in enumerate(rows[:3]):
                 row_sp = _render_ui_row_card(r, "", ico_check, SAGE_INK, fallback_glyph="✓")
-                t_in = t0 if n_rows == 1 else (t0 + i * (t1 - t0) / (n_rows - 1))
+                base_t = t0 if n_rows == 1 else (t0 + i * (t1 - t0) / (n_rows - 1))
+                t_in = _snap_to_word(base_t, words)
                 elements.append((row_sp, W / 2, 545 + i * 138, t_in))
-                events.append((t_in, "ui_pop", 0.62))
+                events.append((t_in, "ui_pop", 0.48))
 
         elif sc.type in ("versus", "limitation"):
             good_lbl = str(sc.data.get("good_label") or "").strip()
@@ -864,19 +893,20 @@ def build_concept_renderer(
                 bd = ImageDraw.Draw(bcard)
                 fb = load_font("inter", 19, 800)
                 bd.text((bpx + (240 - bd.textlength(badge_txt, font=fb)) / 2, bpy + 12), badge_txt, font=fb, fill=(*TERRACOTTA, 255))
-                elements.append((np.array(bcard), W / 2, 375, 0.14))
+                elements.append((np.array(bcard), W / 2, 375, 0.12))
 
                 ico_good = get_icon("check", SAGE_HEX)
                 ico_bad = get_icon("shield", TERRACOTTA_HEX)
                 if good_lbl:
                     g_sp = _render_compare_pill_card(True, good_lbl, str(sc.data.get("good_value") or "PROTÉGÉ"), ico_good)
-                    elements.append((g_sp, W / 2, 515, 0.28))
-                    events.append((0.28, "ui_pop", 0.62))
+                    t_g = _snap_to_word(0.24, words)
+                    elements.append((g_sp, W / 2, 515, t_g))
+                    events.append((t_g, "ui_pop", 0.48))
                 if bad_lbl:
                     b_sp = _render_compare_pill_card(False, bad_lbl, str(sc.data.get("bad_value") or "RISQUE"), ico_bad)
-                    t_bad = max(0.95, min(dur - 1.3, dur * 0.48))
+                    t_bad = _snap_to_word(max(0.85, min(dur - 1.3, dur * 0.46)), words)
                     elements.append((b_sp, W / 2, 705, t_bad))
-                    events.extend([(t_bad, "glitch", 0.40), (t_bad + 0.06, "ui_click", 0.58)])
+                    events.extend([(t_bad, "glitch", 0.34), (t_bad + 0.05, "ui_click", 0.44)])
             else:
                 rows = [str(r) for r in (sc.data.get("rows") or []) if str(r).strip()]
                 if not rows:
@@ -902,9 +932,10 @@ def build_concept_renderer(
                         rows = [sc.display]
                 term_title = str(sc.data.get("card_title") or sc.data.get("title") or "terminal — actu-tech")
                 term_sp = _render_terminal_card(term_title, rows, TERRACOTTA)
-                elements.append((term_sp, W / 2, 545, 0.18))
-                t_mid = max(0.9, dur * 0.48)
-                events.extend([(0.20, "typing", 0.65), (t_mid, "ui_pop", 0.56)])
+                t_term = _snap_to_word(0.16, words)
+                t_mid = _snap_to_word(max(0.85, dur * 0.46), words)
+                elements.append((term_sp, W / 2, 545, t_term))
+                events.extend([(t_term, "typing", 0.48), (t_mid, "ui_pop", 0.44)])
 
         elif sc.type == "big_stat":
             val_s = f"{sc.data.get('stat_prefix', '')}{sc.data.get('stat_value', '100')}{sc.data.get('stat_suffix', '')}"
@@ -912,9 +943,10 @@ def build_concept_renderer(
             foot = str(sc.data.get("footer_text") or "")
             badge = str(sc.data.get("badge_text") or "")
             stat_sp = _render_stat_card(val_s, lbl, foot, badge)
-            elements.append((stat_sp, W / 2, 560, 0.18))
-            t_mid = max(0.8, dur * 0.45)
-            events.extend([(0.20, "ding", 0.66), (t_mid, "ui_pop", 0.58)])
+            t_stat = _snap_to_word(0.16, words)
+            t_mid = _snap_to_word(max(0.8, dur * 0.45), words)
+            elements.append((stat_sp, W / 2, 560, t_stat))
+            events.extend([(t_stat, "ding", 0.50), (t_mid, "ui_pop", 0.44)])
 
         elif sc.type == "ranking_bars":
             raw_rows = sc.data.get("rows") or sc.data.get("items") or []
@@ -944,16 +976,16 @@ def build_concept_renderer(
                 norm_items = [{"label": sc.kicker or "IMPACT", "sub": "80 %", "fraction": 0.8, "highlight": True}]
             badge_txt = str(sc.data.get("badge_text") or "").strip()
             steps_b = 10
-            fill_end = min(dur - 1.1, max(1.6, dur * 0.65))
+            fill_end = min(dur - 1.1, max(1.4, dur * 0.58))
             animated_frames = []
             for k in range(1, steps_b + 1):
                 p = k / steps_b
-                tk = 0.18 + (k - 1) * ((fill_end - 0.18) / max(1, steps_b - 1))
+                tk = 0.14 + (k - 1) * ((fill_end - 0.14) / max(1, steps_b - 1))
                 animated_frames.append((tk, 560.0, _render_bars_card(norm_items, progress=p, badge_text=badge_txt)))
             n_b = len(norm_items)
             for bi in range(n_b):
-                bt = 0.22 + bi * ((fill_end - 0.22) / max(1, n_b))
-                events.append((bt, "ui_pop" if bi == 0 else "ui_click", 0.60))
+                bt = _snap_to_word(0.18 + bi * ((fill_end - 0.18) / max(1, n_b)), words)
+                events.append((bt, "ui_pop" if bi == 0 else "ui_click", 0.46))
 
         else:  # callout or fallback
             callout_ico_slug = _pick_icon_slug(str(sc.data.get("icon") or ""), storyboard.topic, sc.display)
@@ -962,7 +994,7 @@ def build_concept_renderer(
                 slug or "TECH",
                 icon_path=get_icon(callout_ico_slug, BLUE_HEX),
             )
-            elements.append((tile_sp, W / 2, 415, 0.10))
+            elements.append((tile_sp, W / 2, 415, 0.08))
             line1 = str(sc.data.get("line1") or "").strip()
             line2 = str(sc.data.get("line2") or "").strip()
             if line1 or line2:
@@ -970,13 +1002,14 @@ def build_concept_renderer(
                 ico2 = get_icon("rocket", TERRACOTTA_HEX)
                 if line1:
                     c1 = _render_ui_row_card(line1, "", ico1, SAGE_INK, fallback_glyph="1")
-                    elements.append((c1, W / 2, 575, 0.28))
-                    events.append((0.28, "ui_pop", 0.62))
+                    t_c1 = _snap_to_word(0.24, words)
+                    elements.append((c1, W / 2, 575, t_c1))
+                    events.append((t_c1, "ui_pop", 0.48))
                 if line2:
                     c2 = _render_ui_row_card(line2, "", ico2, TERRACOTTA, fallback_glyph="2")
-                    t_c2 = max(0.95, min(dur - 1.2, dur * 0.48))
+                    t_c2 = _snap_to_word(max(0.85, min(dur - 1.2, dur * 0.46)), words)
                     elements.append((c2, W / 2, 725, t_c2))
-                    events.append((t_c2, "ding", 0.60))
+                    events.append((t_c2, "ding", 0.48))
             else:
                 body = _smart_truncate(str(sc.data.get("body") or sc.display), 96)
                 ccard, px, py = _draw_soft_card(600, 178, radius=24, fill=WHITE, shadow_alpha=32, blur=14, pad=22)
@@ -988,8 +1021,9 @@ def build_concept_renderer(
                     lw = cd.textlength(ln, font=fc)
                     cd.text((px + (600 - lw) / 2, ly), ln, font=fc, fill=(*INK, 255))
                     ly += 34
-                elements.append((np.array(ccard), W / 2, 650, 0.24))
-                events.extend([(0.24, "ui_pop", 0.60), (max(0.9, dur * 0.5), "ding", 0.52)])
+                t_b = _snap_to_word(0.22, words)
+                elements.append((np.array(ccard), W / 2, 650, t_b))
+                events.extend([(t_b, "ui_pop", 0.48), (_snap_to_word(max(0.85, dur * 0.48), words), "ding", 0.44)])
 
         def draw_scene(
             fr: np.ndarray,

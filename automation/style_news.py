@@ -561,6 +561,24 @@ def _prepare_news_media(storyboard: VideoStoryboard, work_dir: pathlib.Path) -> 
     return loaded
 
 
+def _snap_to_word(
+    target_t: float,
+    words: list[tuple[str, float, float]],
+    max_shift: float = 0.28,
+) -> float:
+    """Snap a reveal/SFX timestamp onto the closest spoken word onset within ±max_shift."""
+    if not words:
+        return max(0.03, target_t)
+    best_t = target_t
+    best_dist = max_shift + 1e-6
+    for _, wa, _ in words:
+        d = abs(float(wa) - target_t)
+        if d < best_dist:
+            best_dist = d
+            best_t = float(wa)
+    return max(0.03, best_t if best_dist <= max_shift else target_t)
+
+
 def build_news_renderer(
     storyboard: VideoStoryboard,
     brand: dict[str, Any],
@@ -582,14 +600,15 @@ def build_news_renderer(
         sc: SceneSpec = entry["scene"]
         sid = sc.id
         dur = float(entry["D"])
+        words = word_timings_by_scene.get(sid, [])
         img_rgb = media_map.get(sid)
-        events: list[tuple[float, str, float]] = [(0.02, "swoosh", 0.56)]
+        events: list[tuple[float, str, float]] = []
 
         if sc.type == "outro":
             default_emp = "abonne-toi." if "abonne-toi" in sc.display.lower() else "abonnez-vous."
             punch = str(sc.data.get("emphasis_word") or default_emp)
             hero_sp = _render_hero_text("Pour ne rien rater chaque jour,", punch, "ACTU TECH • IA & CYBERSÉCURITÉ")
-            events = [(0.03, "boom", 0.78), (0.32, "shutter", 0.52)]
+            events = [(0.02, "boom", 0.68), (0.30, "shutter", 0.48)]
 
             def draw_outro(t: float, d_dur: float, sp=hero_sp) -> np.ndarray:
                 fr = outro_bg.copy()
@@ -623,8 +642,8 @@ def build_news_renderer(
                     elif len(storyboard.topic) <= 46 and emphasis.lower() not in storyboard.topic.lower():
                         tail = storyboard.topic
             hero_sp = _render_hero_text(lead, emphasis, tail)
-            t_mid = min(dur - 0.9, max(1.6, dur * 0.52))
-            events = [(0.02, "boom", 0.84), (0.38, "shutter", 0.62), (t_mid, "swoosh", 0.48)]
+            t_mid = _snap_to_word(min(dur - 0.9, max(1.6, dur * 0.52)), words)
+            events = [(0.02, "boom", 0.72), (0.34, "shutter", 0.52), (t_mid, "swoosh", 0.38)]
 
             def draw_hero(t: float, d_dur: float, im=img_rgb, sp=hero_sp) -> np.ndarray:
                 fr = _render_ken_burns_bg(im, t, d_dur, darken=0.46) if im is not None else walnut_bg.copy()
@@ -644,16 +663,17 @@ def build_news_renderer(
             if not (l1 or l2):
                 l1 = _smart_truncate(str(sc.data.get("body") or sc.display), 72)
             cards: list[tuple[np.ndarray, float, float]] = []
-            events = [(0.02, "whip", 0.66)]
+            events = [(0.01, "whip", 0.52)]
             if l1:
                 c1_sp = _render_action_card(1, l1)
-                cards.append((c1_sp, 470.0, 0.24))
-                events.append((0.24, "page", 0.72))
+                t_c1 = _snap_to_word(0.22, words)
+                cards.append((c1_sp, 470.0, t_c1))
+                events.append((t_c1, "page", 0.58))
             if l2:
                 c2_sp = _render_action_card(2, l2)
-                t_c2 = max(1.0, min(dur - 1.2, dur * 0.48))
+                t_c2 = _snap_to_word(max(0.95, min(dur - 1.2, dur * 0.46)), words)
                 cards.append((c2_sp, 650.0, t_c2))
-                events.extend([(t_c2, "page", 0.68), (t_c2 + 0.24, "stamp", 0.62)])
+                events.extend([(t_c2, "page", 0.56), (t_c2 + 0.22, "stamp", 0.52)])
 
             def draw_callout(t: float, d_dur: float, im=img_rgb, h=hdr_sp, cs=cards) -> np.ndarray:
                 fr = _render_ken_burns_bg(im, t, d_dur, darken=0.38) if im is not None else forest_bg.copy()
@@ -690,16 +710,17 @@ def build_news_renderer(
             step_y = 175 if n_cards <= 2 else 160
             max_t = max(0.85, min(dur - 1.7, dur * 0.48))
             action_cards: list[tuple[np.ndarray, float, float]] = []
-            events = [(0.02, "page", 0.70)]
+            events = [(0.01, "page", 0.56)]
             for ci, rtxt in enumerate(uniq_c[:3]):
-                t_in = 0.20 if n_cards == 1 else (0.20 + ci * (max_t - 0.20) / (n_cards - 1))
+                base_t = 0.20 if n_cards == 1 else (0.20 + ci * (max_t - 0.20) / (n_cards - 1))
+                t_in = _snap_to_word(base_t, words)
                 action_cards.append((_render_action_card(ci + 1, rtxt), start_y + ci * step_y, t_in))
-                events.append((t_in, "ui_click" if ci % 2 == 0 else "page", 0.64))
+                events.append((t_in, "ui_click" if ci % 2 == 0 else "page", 0.52))
 
             stamp_txt = str(sc.data.get("stamp_text") or "VÉRIFIÉ")
             st1 = _render_rubber_stamp(stamp_txt, -10.0)
-            t_stamp = max(max_t + 0.25, min(dur - 1.2, dur * 0.58))
-            events.extend([(t_stamp, "stamp", 0.85), (t_stamp + 0.03, "boom", 0.70)])
+            t_stamp = _snap_to_word(max(max_t + 0.25, min(dur - 1.2, dur * 0.58)), words)
+            events.extend([(t_stamp, "stamp", 0.72), (t_stamp + 0.03, "boom", 0.58)])
 
             def draw_checklist(t: float, d_dur: float, h=hdr_sp, cs=action_cards, st=st1, ts=t_stamp) -> np.ndarray:
                 fr = forest_bg.copy()
@@ -769,12 +790,12 @@ def build_news_renderer(
             stamp_txt = str(sc.data.get("stamp_text") or "CRITIQUE")
             st1 = _render_rubber_stamp(stamp_txt, -12.0)
 
-            t_c2 = max(0.85, min(dur - 1.8, dur * 0.34))
-            t_stamp = max(t_c2 + 0.40, min(dur - 1.1, dur * 0.58))
-            events = [(0.02, "page", 0.72), (0.20, "glitch", 0.50)]
+            t_c2 = _snap_to_word(max(0.85, min(dur - 1.8, dur * 0.34)), words)
+            t_stamp = _snap_to_word(max(t_c2 + 0.40, min(dur - 1.1, dur * 0.58)), words)
+            events = [(0.01, "page", 0.58), (0.18, "glitch", 0.38)]
             if c2 is not None:
-                events.append((t_c2, "page", 0.68))
-            events.extend([(t_stamp, "stamp", 0.88), (t_stamp + 0.03, "boom", 0.74)])
+                events.append((t_c2, "page", 0.56))
+            events.extend([(t_stamp, "stamp", 0.74), (t_stamp + 0.03, "boom", 0.60)])
 
             def draw_dossier(t: float, d_dur: float, a=c1, b=c2, st=st1, tc2=t_c2, ts=t_stamp) -> np.ndarray:
                 fr = desk_bg.copy()
@@ -800,9 +821,9 @@ def build_news_renderer(
             hdr_sp = _render_year_header(sc.kicker or "CHRONOLOGIE DE CRISE", headline)
             raw_items = sc.data.get("items") or []
             n_items = max(1, min(3, len(raw_items)))
-            t_max = max(1.1, min(dur - 1.4, dur * 0.62))
+            t_max = max(1.0, min(dur - 1.4, dur * 0.56))
             t_steps: list[tuple[np.ndarray, float, float]] = []
-            events = [(0.02, "whoosh", 0.60)]
+            events = [(0.01, "whoosh", 0.48)]
             for li, it in enumerate(raw_items[:3]):
                 if isinstance(it, dict):
                     lbl = str(it.get("label") or it.get("title") or f"Étape {li + 1}")
@@ -811,15 +832,16 @@ def build_news_renderer(
                 else:
                     lbl, sub, frac = str(it), "", 0.4 + li * 0.25
                 sp_tl = _render_timeline_step(li + 1, lbl, sub, frac, li == n_items - 1)
-                t_in = 0.24 if n_items == 1 else (0.24 + li * (t_max - 0.24) / (n_items - 1))
+                base_t = 0.22 if n_items == 1 else (0.22 + li * (t_max - 0.22) / (n_items - 1))
+                t_in = _snap_to_word(base_t, words)
                 t_steps.append((sp_tl, 405.0 + li * 168.0, t_in))
-                events.append((t_in, "ui_click" if li < n_items - 1 else "shutter", 0.66))
+                events.append((t_in, "ui_click" if li < n_items - 1 else "shutter", 0.54))
 
             stamp_txt = str(sc.data.get("stamp_text") or "").strip()
             st_tl = _render_rubber_stamp(stamp_txt, -10.0) if stamp_txt else None
-            t_st = max(t_max + 0.35, min(dur - 0.9, dur * 0.74))
+            t_st = _snap_to_word(max(t_max + 0.30, min(dur - 1.0, dur * 0.68)), words)
             if st_tl is not None:
-                events.append((t_st, "stamp", 0.80))
+                events.append((t_st, "stamp", 0.68))
 
             def draw_timeline(t: float, d_dur: float, h=hdr_sp, steps_tl=t_steps, st=st_tl, ts=t_st) -> np.ndarray:
                 fr = walnut_bg.copy()
@@ -856,9 +878,9 @@ def build_news_renderer(
             if not bullets:
                 bullets = [sc.display]
             news_sp = _render_newspaper_card(headline, bullets, img_rgb)
-            t_shutter = 0.26
-            t_mid = min(dur - 1.1, max(1.5, dur * 0.50))
-            events = [(0.02, "page", 0.76), (t_shutter, "shutter", 0.64), (t_mid, "ui_click", 0.56)]
+            t_shutter = _snap_to_word(0.24, words)
+            t_mid = _snap_to_word(min(dur - 1.1, max(1.4, dur * 0.48)), words)
+            events = [(0.01, "page", 0.60), (t_shutter, "shutter", 0.52), (t_mid, "ui_click", 0.44)]
 
             def draw_news_card(t: float, d_dur: float, h=hdr_sp, n=news_sp) -> np.ndarray:
                 fr = forest_bg.copy()
@@ -882,8 +904,9 @@ def build_news_renderer(
         hdr_sp = _render_year_header(sc.kicker or "FAIT MARQUANT", val_txt)
         cap_txt = str(sc.data.get("card_label") or sc.data.get("footer_text") or sc.kicker or storyboard.topic)
         pol_sp = _render_polaroid(img_rgb, cap_txt, rot_deg=(-2.6 if idx % 2 == 0 else 2.6))
-        t_mid = min(dur - 1.1, max(1.4, dur * 0.50))
-        events = [(0.02, "whoosh", 0.62), (0.24, "shutter", 0.74), (t_mid, "pop_soft", 0.52)]
+        t_sh = _snap_to_word(0.22, words)
+        t_mid = _snap_to_word(min(dur - 1.1, max(1.3, dur * 0.48)), words)
+        events = [(0.01, "whoosh", 0.50), (t_sh, "shutter", 0.58), (t_mid, "pop_soft", 0.42)]
 
         def draw_polaroid_scene(t: float, d_dur: float, h=hdr_sp, p=pol_sp) -> np.ndarray:
             fr = walnut_bg.copy()

@@ -17,7 +17,9 @@
     "edge_voice": "fr-FR-RemyMultilingualNeural",
     "edge_voice_news": "fr-FR-HenriNeural",
     "edge_voice_concept": "fr-FR-RemyMultilingualNeural",
-    "edge_rate": "+8%",
+    "edge_rate": "+12%",
+    "edge_rate_concept": "+13%",
+    "edge_rate_news": "+10%",
     "edge_pitch": "+0Hz",
     "fallback_provider": "piper"
   },
