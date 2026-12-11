@@ -245,6 +245,24 @@
         "elapsed_sec": 87.4,
         "tts_engine": "elevenlabs (flash_v2_5)"
       }
+    },
+    {
+      "video_id": "20261211-010643-con",
+      "mode": "concept",
+      "topic": "Comment fonctionne Docker en pratique",
+      "title": "Comment fonctionne Docker ? Le guide clair #Shorts",
+      "version": 2,
+      "status": "pending_approval",
+      "created_at": "2026-12-11T01:06:43.496657+00:00",
+      "updated_at": "2026-12-11T01:18:23.101390+00:00",
+      "stats": {
+        "duration_sec": 83.73,
+        "size_mb": 3.57,
+        "frames": 2512,
+        "elapsed_sec": 59.0,
+        "tts_engine": "elevenlabs (flash_v2_5)"
+      },
+      "last_feedback": "Tu vois, la première vidéo, elle est, elle est un peu, euh, la voix elle est un peu rauque. Je ne sais pas si tu peux utiliser une autre voix. Et il faudrait que, euh, les animations aient des sons d'effect. Toutes les animations n'ont pas de, de, d'effets sonores. Donc il faut, il faut, il faut revoir ça. Toutes les animations doivent avoir des effets sonores pour rendre le truc un peu interactif, pour que ça soit un peu plus, euh, bien."
     }
   ]
 }
