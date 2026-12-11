@@ -35,6 +35,20 @@ def _clamp(x: float, a: float = 0.0, b: float = 1.0) -> float:
     return max(a, min(b, x))
 
 
+def _safe_float(val: Any, default: float | None = None) -> float | None:
+    if val is None or isinstance(val, bool):
+        return default
+    if isinstance(val, (int, float)):
+        return float(val)
+    s = str(val).strip().replace(",", ".").rstrip("% ").strip()
+    if not s:
+        return default
+    try:
+        return float(s)
+    except ValueError:
+        return default
+
+
 def _ease_out_cubic(u: float) -> float:
     u = _clamp(u)
     return 1.0 - (1.0 - u) ** 3
@@ -450,7 +464,7 @@ def _render_bars_card(
     for i, item in enumerate(visible):
         lbl = _smart_truncate(str(item.get("label") or item.get("title") or f"Option {i + 1}"), 24)
         sub = _smart_truncate(str(item.get("sub") or item.get("subtitle") or ""), 18)
-        frac = _clamp(float(item.get("fraction", 0.7)), 0.10, 1.0)
+        frac = _clamp(_safe_float(item.get("fraction"), 0.7) or 0.7, 0.10, 1.0)
         is_hl = bool(item.get("highlight", i == 0))
         col = TERRACOTTA if is_hl else pal[(i + 1) % len(pal)]
         local_p = _ease_out_cubic((progress * n - i * 0.55) / max(0.45, n - (n - 1) * 0.55))
@@ -797,7 +811,7 @@ def build_concept_renderer(
                     t_txt = str(it.get("title") or it.get("label") or f"Étape {i + 1}")
                     s_txt = str(it.get("subtitle") or it.get("sub") or "")
                     exp_ico = str(it.get("icon") or "")
-                    frac = float(it.get("fraction", 0.3 + i * 0.22))
+                    frac = _safe_float(it.get("fraction"), 0.3 + i * 0.22) or (0.3 + i * 0.22)
                 else:
                     t_txt, s_txt, exp_ico, frac = str(it), "", "", 0.35 + i * 0.2
                 acc_rgb, acc_hex = accents[i % len(accents)]
@@ -905,21 +919,26 @@ def build_concept_renderer(
         elif sc.type == "ranking_bars":
             raw_rows = sc.data.get("rows") or sc.data.get("items") or []
             norm_items: list[dict[str, Any]] = []
-            vals = [float(it.get("value", 0) or 0) for it in raw_rows if isinstance(it, dict)]
+            vals = [
+                v
+                for v in (_safe_float(it.get("value")) for it in raw_rows if isinstance(it, dict))
+                if v is not None
+            ]
             max_v = max(vals) if vals else 100.0
             for i_r, it in enumerate(raw_rows[:4]):
                 if isinstance(it, dict):
                     lbl = str(it.get("label") or it.get("title") or f"Option {i_r + 1}").strip()
                     unit = str(it.get("unit") or "%").strip()
-                    if "value" in it and it.get("value") is not None:
-                        v = float(it["value"])
+                    num_v = _safe_float(it.get("value"))
+                    num_f = _safe_float(it.get("fraction"))
+                    if num_v is not None:
                         denom = 100.0 if ("%" in unit and max_v <= 100.0) else max(max_v, 1.0)
-                        frac = _clamp(v / denom, 0.10, 1.0)
-                        v_txt = str(int(v)) if abs(v - round(v)) < 1e-6 else f"{v:.1f}"
+                        frac = _clamp(num_v / denom, 0.10, 1.0)
+                        v_txt = str(int(num_v)) if abs(num_v - round(num_v)) < 1e-6 else f"{num_v:.1f}"
                         sub = f"{v_txt} {unit}" if unit and not unit.startswith(" ") else f"{v_txt}{unit}"
                     else:
-                        frac = float(it.get("fraction", 0.7))
-                        sub = str(it.get("sub") or it.get("subtitle") or "")
+                        frac = _clamp(num_f if num_f is not None else 0.75, 0.10, 1.0)
+                        sub = str(it.get("sub") or it.get("subtitle") or it.get("value") or "")
                     norm_items.append({"label": lbl, "sub": sub.strip(), "fraction": frac, "highlight": bool(it.get("highlight", i_r == 0))})
             if not norm_items:
                 norm_items = [{"label": sc.kicker or "IMPACT", "sub": "80 %", "fraction": 0.8, "highlight": True}]

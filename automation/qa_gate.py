@@ -44,6 +44,35 @@ _INFORMAL_PAT = re.compile(
 )
 
 
+def _safe_float(val: Any) -> float | None:
+    if val is None or isinstance(val, bool):
+        return None
+    if isinstance(val, (int, float)):
+        return float(val)
+    s = str(val).strip().replace(",", ".").rstrip("% ").strip()
+    if not s:
+        return None
+    try:
+        return float(s)
+    except ValueError:
+        return None
+
+
+def _qualitative_fraction(label: str, default: float = 0.72) -> float:
+    low = str(label or "").strip().lower()
+    if any(k in low for k in ("maximal", "maximum", "critique", "total")):
+        return 0.96
+    if any(k in low for k in ("très élevé", "tres eleve", "très fort", "leader")):
+        return 0.86
+    if any(k in low for k in ("élevé", "eleve", "fort", "haut")):
+        return 0.74
+    if any(k in low for k in ("moyen", "modéré", "modere")):
+        return 0.54
+    if any(k in low for k in ("faible", "bas", "limité", "limite", "nul")):
+        return 0.30
+    return default
+
+
 def _strip_ellipsis(text: str) -> str:
     return re.sub(r"[…\.]{3,}$", "", text.strip()).strip()
 
@@ -188,28 +217,33 @@ def audit_storyboard_rules(storyboard: VideoStoryboard, brand: dict[str, Any]) -
             raw_rows = sc.data.get("rows") or sc.data.get("items") or []
             if isinstance(raw_rows, list) and raw_rows:
                 norm_rows: list[dict[str, Any]] = []
-                vals = [float(it.get("value", 0) or 0) for it in raw_rows if isinstance(it, dict)]
+                vals = [
+                    v
+                    for v in (_safe_float(it.get("value")) for it in raw_rows if isinstance(it, dict))
+                    if v is not None
+                ]
                 max_val = max(vals) if vals else 100.0
                 for idx_r, it in enumerate(raw_rows[:4]):
                     if not isinstance(it, dict):
                         continue
                     lbl = str(it.get("label") or it.get("title") or f"Option {idx_r + 1}").strip()
                     unit = str(it.get("unit") or "%").strip()
-                    if "value" in it and it.get("value") is not None:
-                        val = float(it["value"])
+                    num_val = _safe_float(it.get("value"))
+                    num_frac = _safe_float(it.get("fraction"))
+                    if num_val is not None:
                         denom = 100.0 if ("%" in unit and max_val <= 100.0) else max(max_val, 1.0)
-                        frac = max(0.08, min(1.0, val / denom))
-                        val_txt = str(int(val)) if abs(val - round(val)) < 1e-6 else f"{val:.1f}"
+                        frac = max(0.08, min(1.0, num_val / denom))
+                        val_txt = str(int(num_val)) if abs(num_val - round(num_val)) < 1e-6 else f"{num_val:.1f}"
                         unit_disp = f" {unit}" if unit and not unit.startswith(" ") else unit
                         sub = f"{val_txt}{unit_disp}".strip()
                     else:
-                        frac = max(0.08, min(1.0, float(it.get("fraction", 0.7))))
-                        sub = str(it.get("sub") or it.get("subtitle") or "")
+                        sub = str(it.get("sub") or it.get("subtitle") or it.get("value") or "").strip()
+                        frac = max(0.08, min(1.0, num_frac if num_frac is not None else _qualitative_fraction(sub)))
                     norm_rows.append(
                         {
                             "label": lbl,
-                            "value": it.get("value"),
-                            "unit": unit,
+                            "value": num_val if num_val is not None else it.get("value"),
+                            "unit": unit if num_val is not None else "",
                             "fraction": frac,
                             "sub": sub,
                             "highlight": bool(it.get("highlight", idx_r == 0)),

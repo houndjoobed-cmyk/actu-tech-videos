@@ -35,6 +35,18 @@ def _clamp(x: float, a: float = 0.0, b: float = 1.0) -> float:
     return max(a, min(b, x))
 
 
+def _safe_float(val: Any, default: float = 0.5) -> float:
+    if val is None or isinstance(val, bool):
+        return default
+    if isinstance(val, (int, float)):
+        return float(val)
+    s = str(val).strip().replace(",", ".").rstrip("% ").strip()
+    try:
+        return float(s) if s else default
+    except ValueError:
+        return default
+
+
 def _ease_out_cubic(u: float) -> float:
     u = _clamp(u)
     return 1.0 - (1.0 - u) ** 3
@@ -795,7 +807,7 @@ def build_news_renderer(
                 if isinstance(it, dict):
                     lbl = str(it.get("label") or it.get("title") or f"Étape {li + 1}")
                     sub = str(it.get("sub") or it.get("subtitle") or "")
-                    frac = float(it.get("fraction", 0.4 + li * 0.25))
+                    frac = _safe_float(it.get("fraction"), 0.4 + li * 0.25)
                 else:
                     lbl, sub, frac = str(it), "", 0.4 + li * 0.25
                 sp_tl = _render_timeline_step(li + 1, lbl, sub, frac, li == n_items - 1)
