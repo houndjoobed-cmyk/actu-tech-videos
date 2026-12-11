@@ -230,19 +230,19 @@
       }
     },
     {
-      "video_id": "20261211-010643-con",
-      "mode": "concept",
-      "topic": "Comment fonctionne Docker en pratique",
-      "title": "Comment fonctionne Docker ? Le guide clair #Shorts",
+      "video_id": "20261211-010620-new",
+      "mode": "news",
+      "topic": "Pipeline vidéo IA Documentaire avec FLUX et voix George",
+      "title": "Documentaires IA avec FLUX : coulisses et pièges à éviter #Shorts",
       "version": 1,
       "status": "pending_approval",
-      "created_at": "2026-12-11T01:06:43.496657+00:00",
-      "updated_at": "2026-12-11T01:10:24.620130+00:00",
+      "created_at": "2026-12-11T01:06:20.646107+00:00",
+      "updated_at": "2026-12-11T01:10:47.150457+00:00",
       "stats": {
-        "duration_sec": 83.63,
-        "size_mb": 3.55,
-        "frames": 2509,
-        "elapsed_sec": 65.1,
+        "duration_sec": 86.0,
+        "size_mb": 4.34,
+        "frames": 2580,
+        "elapsed_sec": 87.4,
         "tts_engine": "elevenlabs (flash_v2_5)"
       }
     }
