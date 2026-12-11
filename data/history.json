@@ -331,6 +331,37 @@
         ],
         "mean_volume_db": -16.8
       }
+    },
+    {
+      "video_id": "20261211-122137-con",
+      "mode": "concept",
+      "topic": "Architecture Zero Trust et mots de passe",
+      "title": "C'est quoi le Zero Trust en cybersécurité ? #Shorts",
+      "version": 1,
+      "status": "pending_approval",
+      "created_at": "2026-12-11T12:21:37.251226+00:00",
+      "updated_at": "2026-12-11T12:24:01.011784+00:00",
+      "topic_id": "zero-trust",
+      "stats": {
+        "duration_sec": 35.13,
+        "size_mb": 2.05,
+        "frames": 1054,
+        "elapsed_sec": 67.4,
+        "tts_engine": "edge-tts (fr-FR-RemyMultilingualNeural)",
+        "render_engine": "html-gsap-chromium",
+        "qa_sheet_path": "/home/circleci/project/output/qa_sheet.jpg"
+      },
+      "qa": {
+        "passed": true,
+        "score": 9,
+        "auto_retried": false,
+        "auto_fixed": [],
+        "blocking": [],
+        "warnings": [
+          "s04 (checklist) : le titre annonce « VALIDATION EN 4 ÉTAPES » mais seules 3 étapes sont affichées à l'écran alors que le sous-titre en bas (« autorisée et chiffrée ») est déjà à la fin de la phrase."
+        ],
+        "mean_volume_db": -14.0
+      }
     }
   ]
 }
