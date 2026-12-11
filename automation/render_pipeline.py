@@ -288,7 +288,7 @@ def synthesize_tts(
     provider = (os.environ.get("TTS_PROVIDER") or tts_cfg.get("provider") or "auto").strip().lower()
     el_key = os.environ.get("ELEVENLABS_API_KEY", "").strip()
     mode_voice_key = "elevenlabs_voice_news" if storyboard.mode == "news" else "elevenlabs_voice_concept"
-    default_mode_voice = "JBFqnCBsd6RMkjVDRZzb" if storyboard.mode == "news" else "onwK4e9ZLuTAKqWW03F9"
+    default_mode_voice = "siSFVAngYKo0NHsyejNa" if storyboard.mode == "news" else "3mmkJpdLC82UM9M3nzwh"
     el_voice = (
         os.environ.get("ELEVENLABS_VOICE_ID")
         or tts_cfg.get(mode_voice_key)
@@ -300,8 +300,15 @@ def synthesize_tts(
         or tts_cfg.get("elevenlabs_model")
         or "eleven_flash_v2_5"
     ).strip()
-    edge_voice = (os.environ.get("EDGE_TTS_VOICE") or tts_cfg.get("edge_voice") or "fr-FR-RemyMultilingualNeural").strip()
-    edge_rate = (os.environ.get("EDGE_TTS_RATE") or tts_cfg.get("edge_rate") or "+6%").strip()
+    edge_mode_key = "edge_voice_news" if storyboard.mode == "news" else "edge_voice_concept"
+    default_edge_voice = "fr-FR-HenriNeural" if storyboard.mode == "news" else "fr-FR-RemyMultilingualNeural"
+    edge_voice = (
+        os.environ.get("EDGE_TTS_VOICE")
+        or tts_cfg.get(edge_mode_key)
+        or tts_cfg.get("edge_voice")
+        or default_edge_voice
+    ).strip()
+    edge_rate = (os.environ.get("EDGE_TTS_RATE") or tts_cfg.get("edge_rate") or "+8%").strip()
     edge_pitch = (os.environ.get("EDGE_TTS_PITCH") or tts_cfg.get("edge_pitch") or "+0Hz").strip()
 
     audio_dir = work_dir / "audio"
@@ -1116,7 +1123,11 @@ def _build_sfx_cache() -> dict[str, np.ndarray]:
     ffmpeg_bin = _find_ffmpeg()
     sfx_dir = REPO_ROOT / "assets" / "sfx"
     cache: dict[str, np.ndarray] = {}
-    for name in ("whoosh", "whip", "boom", "shutter", "page", "ui_pop", "ui_click", "ding", "stamp"):
+    for name in (
+        "whoosh", "whip", "boom", "shutter", "page",
+        "ui_pop", "ui_click", "ding", "stamp",
+        "swoosh", "pop_soft", "typing", "glitch",
+    ):
         mp3 = sfx_dir / f"{name}.mp3"
         if mp3.is_file():
             try:
@@ -1293,7 +1304,7 @@ def mix_audio(
     fade[-f_out:] = np.linspace(1, 0, f_out)
     music *= fade
 
-    mix = voice * 1.0 + fx * 0.28 + music * 0.14
+    mix = voice * 1.0 + fx * 0.68 + music * 0.14
     mix = np.tanh(mix * 1.15) / np.tanh(1.15)
     mix = mix / (np.abs(mix).max() + 1e-9) * 0.92
     st = np.stack([mix, mix], axis=1)

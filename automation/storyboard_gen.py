@@ -31,7 +31,7 @@ Le moteur de voix off par défaut (`edge-tts` multilingue) prononce naturellemen
 
 SCENE_CATALOG_GUIDE = """
 CATALOGUE STRICT DES 10 TYPES DE SCÈNES (`type` + structure exacte de `data`) :
-Longueur cible totale : 10 à 12 scènes, ~150 à 205 mots au total dans `display` (durée finale 55 à 78 secondes).
+Longueur cible totale : 7 à 9 scènes, ~135 à 165 mots au total dans `display` (durée finale dynamique ~55 à 65 secondes).
 Chaque titre (`title_lines`) contient 1 à 2 lignes max, courtes (<= 16 caractères par ligne), sous forme [[texte, "ink"|"red"|"white"], ...].
 `kicker` est un court sur-titre en MAJUSCULES (<= 28 caractères).
 
@@ -226,14 +226,57 @@ def _call_gemini_with_retry(
     raise RuntimeError("Aucun modèle Gemini disponible.")
 
 
+def _fetch_rss_headlines(limit: int = 12) -> list[dict[str, str]]:
+    """Fetch fresh real tech & cybersecurity news headlines from free public RSS feeds."""
+    import xml.etree.ElementTree as ET
+    import requests
+
+    feeds = [
+        ("The Hacker News", "https://feeds.feedburner.com/TheHackersNews"),
+        ("BleepingComputer", "https://www.bleepingcomputer.com/feed/"),
+        ("TechCrunch", "https://techcrunch.com/feed/"),
+    ]
+    items: list[dict[str, str]] = []
+    for source_name, url in feeds:
+        try:
+            resp = requests.get(
+                url,
+                headers={"User-Agent": "ActuTechVideoBot/1.0"},
+                timeout=12,
+            )
+            if not resp.ok:
+                continue
+            root = ET.fromstring(resp.content)
+            for el in root.findall(".//item")[:5]:
+                title = (el.findtext("title") or "").strip()
+                link = (el.findtext("link") or "").strip()
+                desc_raw = (el.findtext("description") or "").strip()
+                desc = re.sub(r"<[^>]+>", " ", desc_raw)
+                desc = re.sub(r"\s+", " ", desc).strip()[:220]
+                if title and link:
+                    items.append({"source": source_name, "title": title, "summary": desc, "url": link})
+        except Exception as exc:
+            print(f"[storyboard_gen] RSS fetch skipped ({source_name}): {exc}", flush=True)
+    return items[:limit]
+
+
 def _research_latest_news(
     client: genai.Client,
     recent_topics: list[str],
     topic_override: str | None = None,
 ) -> tuple[str, list[str]]:
-    """Step 1: Search live web with Gemini Google Search grounding for a verified tech/AI/cyber news item."""
+    """Step 1: Search live RSS feeds + Gemini Google Search for a verified tech/AI/cyber news item."""
     today = dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%d")
     excluded = "\n".join(recent_topics) if recent_topics else "Aucun sujet précédent."
+    rss_items = [] if topic_override else _fetch_rss_headlines(limit=12)
+    rss_block = ""
+    rss_urls: list[str] = []
+    if rss_items:
+        lines = []
+        for idx, it in enumerate(rss_items, 1):
+            lines.append(f"{idx}. [{it['source']}] {it['title']} — {it['summary']} ({it['url']})")
+            rss_urls.append(it["url"])
+        rss_block = "\nACTUALITÉS RÉELLES DU JOUR (FLUX RSS VÉRIFIÉS) :\n" + "\n".join(lines) + "\n"
 
     if topic_override:
         query_prompt = (
@@ -248,16 +291,16 @@ def _research_latest_news(
         )
     else:
         query_prompt = (
-            f"Date du jour : {today}. Utilise Google Search pour trouver UNE actualité tech majeure et très récente "
-            "(des 7 derniers jours) dans l'un de ces domaines : Intelligence Artificielle (nouveau modèle, outil IA, "
-            "prouesse technique), Cybersécurité (faille critique, attaque marquante, outil/défense), ou Développement/Cloud.\n\n"
+            f"Date du jour : {today}. Choisis UNE actualité tech ou cybersécurité majeure et réelle parmi les flux RSS ci-dessous "
+            "(ou via Google Search si disponible). NE PARLE JAMAIS de notre propre pipeline vidéo.\n"
+            f"{rss_block}\n"
             f"INTERDIT de choisir un sujet déjà traité ci-dessous :\n{excluded}\n\n"
             "Fournis un dossier factuel structuré en français avec :\n"
             "1. Sujet précis et angle accrocheur.\n"
-            "2. 4 à 6 faits/chiffres vérifiés (n'invente aucun chiffre).\n"
+            "2. 4 à 6 faits/chiffres vérifiés tirés des sources (n'invente aucun chiffre).\n"
             "3. Au moins 1 limite, risque ou nuance vérifiée.\n"
-            "4. Application concrète ou accès.\n"
-            "5. Les URLs des sources."
+            "4. Application concrète ou mesure de protection.\n"
+            "5. Les URLs exactes des sources."
         )
 
     sources: list[str] = []
@@ -279,17 +322,18 @@ def _research_latest_news(
                     if web and getattr(web, "uri", None):
                         sources.append(str(web.uri))
         if brief.strip():
-            return brief, list(dict.fromkeys(sources))[:5]
+            merged = list(dict.fromkeys(sources + rss_urls))[:5]
+            return brief, merged
     except Exception as exc:
         print(f"[storyboard_gen] Google Search fallback triggered: {exc}")
 
-    # Fallback without search tool if search grounding is unavailable on the key
+    # Fallback using RSS headlines directly without Google Search grounding
     resp = _call_gemini_with_retry(
         client=client,
-        contents=query_prompt.replace("Utilise Google Search pour trouver", "Propose"),
-        config=types.GenerateContentConfig(temperature=0.3),
+        contents=query_prompt.replace("(ou via Google Search si disponible)", ""),
+        config=types.GenerateContentConfig(temperature=0.25),
     )
-    return (resp.text or f"Actualité technique sur : {topic_override or 'les agents IA'}."), []
+    return (resp.text or f"Actualité technique sur : {topic_override or 'la cybersécurité IA'}."), rss_urls[:4]
 
 
 def pick_topic(
@@ -466,8 +510,9 @@ def generate_storyboard(
             f"Dossier factuel vérifié :\n{brief}\n\n"
             "N'invente aucun chiffre qui ne figure pas dans le dossier ci-dessus.\n"
             "CONSIGNES SPÉCIFIQUES AU FORMAT DOCUMENTAIRE (`news`) :\n"
-            "- Raconte une histoire captivante (7 à 10 scènes, ~50 à 70 secondes) avec un hook narratif fort (ex: 'Et si...', 'En 48 heures...').\n"
-            "- Dans `data` d'au moins 4 à 5 scènes (dont `hook`, `callout`, `cards4`, `big_stat`), ajoute `image_prompt` : un prompt visuel court en ANGLAIS décrivant une illustration/photo documentaire sombre et réaliste (terminer par ', moody lighting, dark shadows, editorial documentary photography, no text').\n"
+            "- Raconte une histoire captivante (7 à 9 scènes, ~135 à 165 mots, ~55 à 65 secondes) avec un hook narratif fort (ex: 'Et si...', 'En 48 heures...').\n"
+            "- Dans `data` de chaque scène visuelle (`hook`, `callout`, `cards4`, `big_stat`, `levels`, `versus`), ajoute `image_prompt` : un prompt visuel court en ANGLAIS décrivant une illustration/photo documentaire réaliste (terminer par ', dramatic lighting, editorial documentary photography, no text').\n"
+            "- Sur `limitation` et `checklist`, donne TOUJOURS 2 faits/lignes DISTINCTS dans `rows` (jamais deux fois le même texte !).\n"
             "- Sur `hook` et `outro`, ajoute dans `data` : `emphasis_word` (1 seul mot fort en français pour le grand titre rouge italique, ex: 'piraté', 'faille', 'choc', 'abonnez-vous.').\n"
             "- Sur `limitation` ou `checklist`, ajoute dans `data` : `stamp_text` (tampon rouge court en MAJUSCULES : 'CRITIQUE', 'COMPROMIS', 'EXPLOITÉ' ou 'PATCHÉ').\n"
             "- Sur `big_stat` ou `cards4`, ajoute `year_or_tag` (ex: '2026', '48H', 'CVE-2026')."
@@ -486,8 +531,10 @@ def generate_storyboard(
             "Donne une définition limpide, des cas d'usage concrets, le fonctionnement étape par étape, "
             "une limite ou erreur fréquente, et un conseil pratique.\n"
             "CONSIGNES SPÉCIFIQUES AU FORMAT EXPLICATIF (`concept`) :\n"
-            "- Structure en 3 chapitres clairs (8 à 11 scènes, ~60 à 80 secondes) en mettant dans `data.chapter` de chaque scène l'un de ces labels : '1 C\\'est quoi ?', '2 Comment ça marche', '3 En pratique'.\n"
+            "- Structure en 3 chapitres clairs (7 à 9 scènes, ~135 à 165 mots, ~55 à 65 secondes) en mettant dans `data.chapter` de chaque scène l'un de ces labels : '1 C\\'est quoi ?', '2 Comment ça marche', '3 En pratique'.\n"
             "- Dans `data.brand_logo` (sur `hook` et `callout`), indique le nom en minuscules de la techno principale si applicable (ex: 'github', 'claude', 'openai', 'docker', 'python', 'google', 'cloudflare').\n"
+            "- Sur `cards4`/`levels`, indique un vrai slug d'icône Lucide sur chaque item (`shield`, `lock`, `cloud`, `database`, `code`, `git`, `docker`, `rocket`, `cpu`, `terminal`, `zap`, `bug`, `layers`, `globe`).\n"
+            "- Sur `ranking_bars`, mets TOUJOURS 3 ou 4 barres comparatives (jamais 1 seule barre !).\n"
             "- Sur les scènes `checklist`, ajoute `data.search_query` (courte requête réaliste, ex: 'Best GitHub repos').\n"
             "- INTERDIT d'utiliser la couleur `'white'` dans `title_lines` (le fond est crème clair : utilise uniquement `'ink'` et `'red'`)."
         )

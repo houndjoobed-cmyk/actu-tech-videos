@@ -3,14 +3,16 @@
 from __future__ import annotations
 
 import pathlib
+import re
 from typing import Any, Callable
 
 import cv2
 import numpy as np
-from PIL import Image, ImageDraw, ImageFilter
+from PIL import Image, ImageDraw, ImageEnhance, ImageFilter
 
 from automation.media_assets import (
     fetch_ai_illustration,
+    fetch_pexels_photo,
     fetch_wikimedia_photo,
     load_font,
 )
@@ -40,6 +42,16 @@ def _ease_out_cubic(u: float) -> float:
 def _ease_out_back(u: float, k: float = 1.8) -> float:
     u = _clamp(u)
     return 1.0 + (k + 1.0) * (u - 1.0) ** 3 + k * (u - 1.0) ** 2
+
+
+def _smart_truncate(text: str, max_chars: int) -> str:
+    s = re.sub(r"\s+", " ", str(text or "")).strip()
+    if len(s) <= max_chars:
+        return s
+    cut = s[: max_chars - 1].rsplit(" ", 1)[0].rstrip(",;:-")
+    if len(cut) < max_chars // 2:
+        cut = s[: max_chars - 1].rstrip()
+    return f"{cut}…"
 
 
 def _blit(
@@ -112,7 +124,6 @@ def _make_walnut_bg() -> np.ndarray:
     base = np.array(WALNUT_BG, dtype=np.float32)
     warm = np.array([92, 62, 36], dtype=np.float32)
     bg = base + warm * spot * 0.75 - edge * 10.0
-    # Subtle wood paneling vertical lines
     for px in (36, 48, W - 48, W - 36):
         bg[:, px : px + 2] *= 0.78
     return np.clip(bg, 0, 255).astype(np.uint8)
@@ -125,7 +136,6 @@ def _make_forest_bg() -> np.ndarray:
     bg[..., 0] = FOREST_BG[0] + 10.0 * (1.0 - edge[..., 0] * 0.7)
     bg[..., 1] = FOREST_BG[1] + 22.0 * (1.0 - edge[..., 0] * 0.7)
     bg[..., 2] = FOREST_BG[2] + 16.0 * (1.0 - edge[..., 0] * 0.7)
-    # Blueprint grid lines
     for gx in range(0, W, 48):
         bg[:, gx : gx + 1] += 10.0
     for gy in range(0, H, 48):
@@ -154,7 +164,7 @@ def _make_outro_bg() -> np.ndarray:
     return np.clip(bg, 0, 255).astype(np.uint8)
 
 
-def _render_ken_burns_bg(img_rgb: np.ndarray, t: float, dur: float, zoom_end: float = 1.09, darken: float = 0.58) -> np.ndarray:
+def _render_ken_burns_bg(img_rgb: np.ndarray, t: float, dur: float, zoom_end: float = 1.09, darken: float = 0.62) -> np.ndarray:
     u = _clamp(t / max(dur, 0.2))
     sc = 1.0 + (zoom_end - 1.0) * u
     ih, iw = img_rgb.shape[:2]
@@ -174,22 +184,24 @@ def _render_ken_burns_bg(img_rgb: np.ndarray, t: float, dur: float, zoom_end: fl
     y0 = int(_clamp(cy - zh / 2.0, 0, max(0, ih - zh)))
     crop = img_rgb[y0 : y0 + zh, x0 : x0 + zw]
     resized = cv2.resize(crop, (W, H), interpolation=cv2.INTER_LINEAR).astype(np.float32) * darken
-    # Heavy top/bottom dark vignette for legible text
     yy = np.linspace(-1.0, 1.0, H, dtype=np.float32)[:, None, None]
-    vig = 1.0 - 0.55 * (yy ** 2)
+    vig = 1.0 - 0.52 * (yy ** 2)
     return np.clip(resized * vig, 0, 255).astype(np.uint8)
 
 
 def _render_year_header(kicker: str, headline: str) -> np.ndarray:
     img = Image.new("RGBA", (W, 260), (0, 0, 0, 0))
     d = ImageDraw.Draw(img)
-    fk = load_font("inter", 22, 600)
-    k_txt = "  ".join(list(kicker.upper()[:22])) if kicker else "ACTU  TECH"
+    fk = load_font("inter", 21, 600)
+    k_clean = _smart_truncate(kicker, 24).upper() if kicker else "ACTU TECH"
+    k_txt = "  ".join(list(k_clean))
+    if d.textlength(k_txt, font=fk) > 640:
+        k_txt = k_clean
     kw = d.textlength(k_txt, font=fk)
     d.text(((W - kw) / 2, 18), k_txt, font=fk, fill=(*OFFWHITE, 215))
 
-    hl = headline.upper()[:24]
-    sz = _fit_size("oswald", hl, 92, 620, 700, 44)
+    hl = _smart_truncate(headline, 28).upper()
+    sz = _fit_size("oswald", hl, 90, 620, 700, 34)
     fh = load_font("oswald", sz, 700)
     hw = d.textlength(hl, font=fh)
     d.text(((W - hw) / 2, 52), hl, font=fh, fill=(*OFFWHITE, 255))
@@ -212,7 +224,8 @@ def _render_polaroid(img_rgb: np.ndarray | None, caption: str, rot_deg: float = 
     iw, ih = pw - 36, ph - 104
     if img_rgb is not None:
         pil_im = Image.fromarray(img_rgb)
-        # Cover crop
+        pil_im = ImageEnhance.Brightness(pil_im).enhance(1.18)
+        pil_im = ImageEnhance.Contrast(pil_im).enhance(1.08)
         rw, rh = pil_im.size
         scale = max(iw / rw, ih / rh)
         pil_im = pil_im.resize((int(rw * scale), int(rh * scale)), Image.LANCZOS)
@@ -221,13 +234,12 @@ def _render_polaroid(img_rgb: np.ndarray | None, caption: str, rot_deg: float = 
         card.paste(pil_im, (42, 42))
     else:
         d.rectangle([42, 42, 42 + iw, 42 + ih], fill=(38, 34, 32, 255))
-        d.line([(42, 42), (42 + iw, 42 + ih)], fill=(*CRIMSON, 180), width=4)
 
-    # Gold/dark inner frame border
     d.rectangle([42, 42, 42 + iw, 42 + ih], outline=(80, 68, 52, 220), width=4)
-    fc = load_font("inter", 22, 600)
-    cw = d.textlength(caption[:34], font=fc)
-    d.text((24 + (pw - cw) / 2, 24 + ph - 48), caption[:34], font=fc, fill=(*DARK_INK, 255))
+    cap_clean = _smart_truncate(caption, 36)
+    fc = load_font("inter", _fit_size("inter", cap_clean, 22, pw - 40, 600, 16), 600)
+    cw = d.textlength(cap_clean, font=fc)
+    d.text((24 + (pw - cw) / 2, 24 + ph - 48), cap_clean, font=fc, fill=(*DARK_INK, 255))
     return np.array(card.rotate(rot_deg, resample=Image.BICUBIC, expand=True))
 
 
@@ -240,7 +252,7 @@ def _render_newspaper_card(headline: str, body_lines: list[str], img_rgb: np.nda
     d = ImageDraw.Draw(paper)
     ox, oy = 24, 24
     d.rectangle([ox, oy, ox + nw, oy + nh], fill=(235, 228, 212, 255))
-    # Masthead
+
     fm = load_font("playfair_italic", 38, 800)
     mast = "Le Quotidien Tech"
     mw = d.textlength(mast, font=fm)
@@ -248,14 +260,16 @@ def _render_newspaper_card(headline: str, body_lines: list[str], img_rgb: np.nda
     d.line([(ox + 22, oy + 66), (ox + nw - 22, oy + 66)], fill=(*DARK_INK, 255), width=3)
     d.line([(ox + 22, oy + 72), (ox + nw - 22, oy + 72)], fill=(*DARK_INK, 200), width=1)
 
-    fh = load_font("oswald", _fit_size("oswald", headline.upper(), 34, nw - 48, 700, 22), 700)
-    hw = d.textlength(headline.upper(), font=fh)
-    d.text((ox + (nw - hw) / 2, oy + 82), headline.upper(), font=fh, fill=(*DARK_INK, 255))
+    hl_clean = _smart_truncate(headline, 36).upper()
+    fh = load_font("oswald", _fit_size("oswald", hl_clean, 34, nw - 48, 700, 22), 700)
+    hw = d.textlength(hl_clean, font=fh)
+    d.text((ox + (nw - hw) / 2, oy + 82), hl_clean, font=fh, fill=(*DARK_INK, 255))
 
-    # Photo cutout inside newspaper
     px, py, pw, ph = ox + 28, oy + 138, nw - 56, 240
     if img_rgb is not None:
         pil_im = Image.fromarray(img_rgb).convert("L").convert("RGB")
+        pil_im = ImageEnhance.Brightness(pil_im).enhance(1.16)
+        pil_im = ImageEnhance.Contrast(pil_im).enhance(1.12)
         rw, rh = pil_im.size
         sc = max(pw / rw, ph / rh)
         pil_im = pil_im.resize((int(rw * sc), int(rh * sc)), Image.LANCZOS)
@@ -269,7 +283,7 @@ def _render_newspaper_card(headline: str, body_lines: list[str], img_rgb: np.nda
     fb = load_font("inter", 21, 600)
     by = oy + 398
     for ln in body_lines[:3]:
-        wrapped = _wrap_text(d, f"• {ln}", fb, nw - 64)[:2]
+        wrapped = _wrap_text(d, f"• {_smart_truncate(ln, 76)}", fb, nw - 64)[:2]
         for wl in wrapped:
             d.text((ox + 28, by), wl, font=fb, fill=(*DARK_INK, 240))
             by += 28
@@ -279,7 +293,7 @@ def _render_newspaper_card(headline: str, body_lines: list[str], img_rgb: np.nda
 
 
 def _render_dossier_card(tag: str, title: str, subtitle: str, rot_deg: float) -> np.ndarray:
-    cw, ch = 510, 195
+    cw, ch = 530, 200
     card = Image.new("RGBA", (cw + 44, ch + 44), (0, 0, 0, 0))
     sd = ImageDraw.Draw(card)
     sd.rounded_rectangle([24, 28, 24 + cw, 28 + ch], radius=8, fill=(0, 0, 0, 140))
@@ -289,14 +303,15 @@ def _render_dossier_card(tag: str, title: str, subtitle: str, rot_deg: float) ->
     d.rounded_rectangle([ox, oy, ox + cw, oy + ch], radius=6, fill=(*CREAM_PAPER, 255))
 
     ftag = load_font("inter", 17, 700)
-    d.text((ox + 26, oy + 20), tag.upper()[:24], font=ftag, fill=(*MUTED_DARK, 255))
+    d.text((ox + 26, oy + 20), _smart_truncate(tag, 26).upper(), font=ftag, fill=(*MUTED_DARK, 255))
 
-    ft = load_font("oswald", _fit_size("oswald", title.upper(), 40, cw - 60, 700, 24), 700)
-    d.text((ox + 26, oy + 48), title.upper()[:34], font=ft, fill=(*DARK_INK, 255))
+    t_clean = _smart_truncate(title, 38).upper()
+    ft = load_font("oswald", _fit_size("oswald", t_clean, 38, cw - 60, 700, 22), 700)
+    d.text((ox + 26, oy + 48), t_clean, font=ft, fill=(*DARK_INK, 255))
 
     fs = load_font("playfair_italic", 22, 500)
-    sub_lines = _wrap_text(d, subtitle, fs, cw - 190)[:2]
-    sy = oy + 106
+    sub_lines = _wrap_text(d, _smart_truncate(subtitle, 72), fs, cw - 220)[:2]
+    sy = oy + 110
     for sl in sub_lines:
         d.text((ox + 26, sy), sl, font=fs, fill=(*MUTED_DARK, 255))
         sy += 28
@@ -305,16 +320,16 @@ def _render_dossier_card(tag: str, title: str, subtitle: str, rot_deg: float) ->
 
 
 def _render_rubber_stamp(label: str, rot_deg: float = -12.0) -> np.ndarray:
-    txt = (label or "CRITIQUE").upper()[:12]
-    f = load_font("oswald", 40, 700)
+    txt = _smart_truncate(label or "CRITIQUE", 12).upper()
+    f = load_font("oswald", 34, 700)
     probe = ImageDraw.Draw(Image.new("RGBA", (10, 10)))
     tw = int(probe.textlength(txt, font=f))
-    bw, bh = tw + 40, 72
+    bw, bh = tw + 36, 62
     img = Image.new("RGBA", (bw + 24, bh + 24), (0, 0, 0, 0))
     d = ImageDraw.Draw(img)
-    d.rectangle([12, 12, 12 + bw, 12 + bh], outline=(*CRIMSON, 235), width=6)
-    d.rectangle([18, 18, 6 + bw, 6 + bh], outline=(*CRIMSON, 140), width=2)
-    d.text((32, 19), txt, font=f, fill=(*CRIMSON, 235))
+    d.rectangle([12, 12, 12 + bw, 12 + bh], outline=(*CRIMSON, 235), width=5)
+    d.rectangle([17, 17, 7 + bw, 7 + bh], outline=(*CRIMSON, 140), width=2)
+    d.text((30, 17), txt, font=f, fill=(*CRIMSON, 235))
     return np.array(img.rotate(rot_deg, resample=Image.BICUBIC, expand=True))
 
 
@@ -323,22 +338,23 @@ def _render_hero_text(lead: str, emphasis: str, tail: str) -> np.ndarray:
     d = ImageDraw.Draw(img)
     fl = load_font("inter", 30, 600)
     if lead:
-        lw = d.textlength(lead, font=fl)
-        d.text(((W - lw) / 2, 24), lead, font=fl, fill=(*OFFWHITE, 245))
+        lead_c = _smart_truncate(lead, 42)
+        lw = d.textlength(lead_c, font=fl)
+        d.text(((W - lw) / 2, 24), lead_c, font=fl, fill=(*OFFWHITE, 245))
 
-    em = emphasis or "alerte"
-    sz_e = _fit_size("playfair_italic", em, 128, 620, 800, 56)
+    em = _smart_truncate(emphasis or "alerte", 22)
+    sz_e = _fit_size("playfair_italic", em, 126, 620, 800, 54)
     fe = load_font("playfair_italic", sz_e, 800)
     ew = d.textlength(em, font=fe)
-    # Soft drop shadow behind crimson italic
     d.text(((W - ew) / 2 + 3, 74), em, font=fe, fill=(0, 0, 0, 160))
     d.text(((W - ew) / 2, 70), em, font=fe, fill=(*CRIMSON, 255))
 
     if tail:
-        ft = load_font("inter", _fit_size("inter", tail, 30, 620, 600, 20), 600)
-        tw = d.textlength(tail, font=ft)
+        tail_c = _smart_truncate(tail, 46)
+        ft = load_font("inter", _fit_size("inter", tail_c, 30, 620, 600, 20), 600)
+        tw = d.textlength(tail_c, font=ft)
         ty = 78 + int(sz_e * 1.26) + 12
-        d.text(((W - tw) / 2, ty), tail, font=ft, fill=(*OFFWHITE, 245))
+        d.text(((W - tw) / 2, ty), tail_c, font=ft, fill=(*OFFWHITE, 245))
     return np.array(img)
 
 
@@ -366,25 +382,36 @@ def _render_doc_subtitle(words: list[tuple[str, float, float]], t: float) -> np.
             active_idx = i
 
     f = load_font("inter", 34, 800)
-    img = Image.new("RGBA", (660, 74), (0, 0, 0, 0))
+    img = Image.new("RGBA", (700, 74), (0, 0, 0, 0))
     d = ImageDraw.Draw(img)
     sp_w = d.textlength(" ", font=f)
-    widths = [d.textlength(w[0], font=f) for w in active_chunk]
-    tot_w = sum(widths) + sp_w * max(0, len(widths) - 1)
-    x = (660 - tot_w) / 2.0
-    for i, ((word_txt, _, _), ww) in enumerate(zip(active_chunk, widths)):
+
+    tokens: list[tuple[str, float, bool, bool]] = []
+    for i, (word_txt, _, _) in enumerate(active_chunk):
         is_cur = i == active_idx
         clean = word_txt.strip(".,:;!?…")
-        if is_cur and (len(clean) >= 7 or clean.isupper() or word_txt.endswith(("?", "!"))):
-            d.rectangle([x - 8, 10, x + ww + 8, 56], fill=(*OFFWHITE, 245))
-            d.text((x, 14), word_txt, font=f, fill=(*DARK_INK, 255))
+        is_box = is_cur and (len(clean) >= 7 or clean.isupper() or word_txt.endswith(("?", "!")))
+        ww = d.textlength(word_txt, font=f)
+        tokens.append((word_txt, ww, is_cur, is_box))
+
+    box_pad = 14.0
+    tot_w = sum(ww + (2 * box_pad if is_box else 0.0) for _, ww, _, is_box in tokens)
+    tot_w += sp_w * max(0, len(tokens) - 1)
+    x = (700.0 - tot_w) / 2.0
+
+    for word_txt, ww, is_cur, is_box in tokens:
+        if is_box:
+            d.rectangle([x + 2, 10, x + ww + 2 * box_pad - 2, 56], fill=(*OFFWHITE, 245))
+            d.text((x + box_pad, 14), word_txt, font=f, fill=(*DARK_INK, 255))
+            x += ww + 2 * box_pad + sp_w
         elif is_cur:
             d.text((x + 2, 16), word_txt, font=f, fill=(0, 0, 0, 200))
             d.text((x, 14), word_txt, font=f, fill=(*CRIMSON, 255))
+            x += ww + sp_w
         else:
             d.text((x + 2, 16), word_txt, font=f, fill=(0, 0, 0, 200))
             d.text((x, 14), word_txt, font=f, fill=(*OFFWHITE, 245))
-        x += ww + sp_w
+            x += ww + sp_w
     return np.array(img)
 
 
@@ -392,13 +419,13 @@ def _prepare_news_media(storyboard: VideoStoryboard, work_dir: pathlib.Path) -> 
     media_dir = work_dir / "media"
     media_dir.mkdir(parents=True, exist_ok=True)
     loaded: dict[str, np.ndarray] = {}
-    budget = 5
+    budget = 8
 
     for sc in storyboard.scenes:
-        if sc.type == "outro" or budget <= 0:
+        if sc.type == "outro":
             continue
         prompt = str(sc.data.get("image_prompt") or "").strip()
-        needs_img = bool(prompt) or sc.type in ("hook", "callout", "cards4", "big_stat")
+        needs_img = bool(prompt) or sc.type in ("hook", "callout", "cards4", "big_stat", "levels", "versus", "ranking_bars")
         if not needs_img:
             continue
         if not prompt:
@@ -407,15 +434,29 @@ def _prepare_news_media(storyboard: VideoStoryboard, work_dir: pathlib.Path) -> 
                 f"{sc.kicker or sc.display[:80]}, dramatic lighting, dark shadows, realistic, no text"
             )
         out_path = media_dir / f"{sc.id}.jpg"
-        path = fetch_ai_illustration(prompt, out_path)
+        path = None
+        if budget > 0:
+            path = fetch_ai_illustration(prompt, out_path)
+            if path is not None:
+                budget -= 1
+        if path is None:
+            path = fetch_pexels_photo(f"{storyboard.topic} {sc.kicker}", out_path)
         if path is None:
             path = fetch_wikimedia_photo(f"{storyboard.topic} technology", out_path)
         if path is not None and path.is_file():
             try:
                 loaded[sc.id] = np.array(Image.open(path).convert("RGB"))
-                budget -= 1
             except Exception:
                 pass
+
+    # Never leave a visual Polaroid / newspaper empty if at least 1 real image was fetched
+    pool = list(loaded.values())
+    if pool:
+        p_idx = 0
+        for sc in storyboard.scenes:
+            if sc.type != "outro" and sc.id not in loaded and sc.type in ("hook", "callout", "cards4", "big_stat", "levels", "versus", "ranking_bars"):
+                loaded[sc.id] = pool[p_idx % len(pool)]
+                p_idx += 1
     return loaded
 
 
@@ -433,19 +474,19 @@ def build_news_renderer(
     outro_bg = _make_outro_bg()
 
     media_map = _prepare_news_media(storyboard, work_dir)
-    scene_drawers: dict[str, Callable[[np.ndarray, float, float], np.ndarray]] = {}
+    scene_drawers: dict[str, Callable[[float, float], np.ndarray]] = {}
     scene_events: dict[str, list[tuple[float, str, float]]] = {}
 
     for idx, entry in enumerate(timeline):
         sc: SceneSpec = entry["scene"]
         sid = sc.id
         img_rgb = media_map.get(sid)
-        events: list[tuple[float, str, float]] = [(0.04, "whoosh", 0.22)]
+        events: list[tuple[float, str, float]] = [(0.04, "swoosh", 0.55)]
 
         if sc.type == "outro":
             punch = str(sc.data.get("emphasis_word") or "abonnez-vous.")
             hero_sp = _render_hero_text("Pour ne rien rater chaque jour,", punch, "ACTU TECH • IA & CYBERSÉCURITÉ")
-            events = [(0.06, "boom", 0.30)]
+            events = [(0.06, "boom", 0.78), (0.30, "shutter", 0.50)]
 
             def draw_outro(t: float, dur: float, sp=hero_sp) -> np.ndarray:
                 fr = outro_bg.copy()
@@ -463,10 +504,12 @@ def build_news_renderer(
             emphasis = str(sc.data.get("emphasis_word") or "").strip()
             if not emphasis:
                 emphasis = (title_words.split()[0].lower() if title_words else "alerte")
-            tail = str(sc.data.get("body") or title_words)[:42]
+            tail = str(sc.data.get("body") or title_words)
             hero_sp = _render_hero_text(lead, emphasis, tail)
             if sc.type == "hook":
-                events = [(0.08, "boom", 0.36), (0.30, "shutter", 0.18)]
+                events = [(0.05, "boom", 0.85), (0.26, "shutter", 0.62), (0.55, "swoosh", 0.45)]
+            else:
+                events = [(0.05, "whip", 0.68), (0.25, "boom", 0.62)]
 
             def draw_hero(t: float, dur: float, im=img_rgb, sp=hero_sp) -> np.ndarray:
                 fr = _render_ken_burns_bg(im, t, dur) if im is not None else walnut_bg.copy()
@@ -479,30 +522,60 @@ def build_news_renderer(
             continue
 
         if sc.type in ("limitation", "checklist"):
-            rows = [str(r) for r in (sc.data.get("rows") or [])]
-            if not rows:
+            raw_rows = [str(r).strip() for r in (sc.data.get("rows") or []) if str(r).strip()]
+            if not raw_rows:
                 items = sc.data.get("items") or []
-                rows = [str(it.get("title") or it.get("label") or it) if isinstance(it, dict) else str(it) for it in items]
-            if not rows:
-                rows = [str(sc.data.get("body") or sc.display)]
-            c1 = _render_dossier_card("DOSSIER N° 1", rows[0], sc.kicker or "POINT CLÉ", -1.8)
-            c2_txt = rows[1] if len(rows) > 1 else sc.display[:65]
-            c2 = _render_dossier_card("DOSSIER N° 2", c2_txt, str(sc.data.get("card_title") or "ANALYSE"), 1.6)
+                raw_rows = [
+                    str(it.get("title") or it.get("label") or it).strip() if isinstance(it, dict) else str(it).strip()
+                    for it in items
+                ]
+            if not raw_rows:
+                raw_rows = [str(sc.data.get("body") or sc.display).strip()]
+
+            # Deduplicate cards so DOSSIER N° 1 and DOSSIER N° 2 never show identical text
+            unique_rows: list[str] = []
+            seen: set[str] = set()
+            for r in raw_rows:
+                k = r.lower()
+                if k and k not in seen:
+                    seen.add(k)
+                    unique_rows.append(r)
+            if len(unique_rows) == 1:
+                parts = [p.strip() for p in re.split(r"[.;:]\s+", sc.display) if len(p.strip()) > 10]
+                for p in parts:
+                    if p.lower() not in seen:
+                        unique_rows.append(p)
+                        break
+
+            c1 = _render_dossier_card("DOSSIER N° 1", unique_rows[0], sc.kicker or "POINT CLÉ", -1.6)
+            c2 = (
+                _render_dossier_card("DOSSIER N° 2", unique_rows[1], str(sc.data.get("card_title") or "ANALYSE"), 1.6)
+                if len(unique_rows) > 1
+                else None
+            )
             stamp_txt = str(sc.data.get("stamp_text") or ("CRITIQUE" if sc.type == "limitation" else "VÉRIFIÉ"))
             st1 = _render_rubber_stamp(stamp_txt, -12.0)
-            events = [(0.08, "page", 0.24), (0.45, "stamp", 0.36), (0.48, "boom", 0.25)]
+
+            events = [(0.06, "page", 0.70)]
+            if sc.type == "limitation":
+                events.append((0.15, "glitch", 0.45))
+            if c2 is not None:
+                events.append((0.24, "page", 0.62))
+            events.extend([(0.44, "stamp", 0.85), (0.47, "boom", 0.72)])
 
             def draw_dossier(t: float, dur: float, a=c1, b=c2, st=st1) -> np.ndarray:
                 fr = desk_bg.copy()
                 u1 = _ease_out_cubic(t / 0.28)
-                _blit(fr, a, W / 2, 390 + (1.0 - u1) * 20, alpha=u1)
-                u2 = _ease_out_cubic((t - 0.18) / 0.28)
-                if u2 > 0.02:
-                    _blit(fr, b, W / 2, 650 + (1.0 - u2) * 20, alpha=u2)
+                c1_y = 390 if b is not None else 500
+                _blit(fr, a, W / 2, c1_y + (1.0 - u1) * 20, alpha=u1)
+                if b is not None:
+                    u2 = _ease_out_cubic((t - 0.18) / 0.28)
+                    if u2 > 0.02:
+                        _blit(fr, b, W / 2, 650 + (1.0 - u2) * 20, alpha=u2)
                 if t >= 0.42:
                     su = _clamp((t - 0.42) / 0.16)
                     sc_st = 2.2 - 1.2 * _ease_out_back(su, 1.4)
-                    _blit(fr, st, W / 2 + 120, 425, scale=sc_st, alpha=su)
+                    _blit(fr, st, W / 2 + 145, c1_y + 62, scale=sc_st, alpha=su)
                 return fr
 
             scene_drawers[sid] = draw_dossier
@@ -521,9 +594,9 @@ def build_news_renderer(
                 else:
                     bullets.append(str(it))
             if not bullets:
-                bullets = [sc.display[:85]]
+                bullets = [sc.display]
             news_sp = _render_newspaper_card(headline, bullets, img_rgb)
-            events = [(0.06, "page", 0.25), (0.28, "shutter", 0.16)]
+            events = [(0.05, "page", 0.75), (0.28, "shutter", 0.62), (0.55, "ui_click", 0.50)]
 
             def draw_news_card(t: float, dur: float, h=hdr_sp, n=news_sp) -> np.ndarray:
                 fr = forest_bg.copy()
@@ -542,12 +615,12 @@ def build_news_renderer(
         val_txt = (
             f"{sc.data.get('stat_prefix', '')}{sc.data.get('stat_value', '')}{sc.data.get('stat_suffix', '')}".strip()
             or str(sc.data.get("year_or_tag") or "")
-            or (" ".join(seg[0] for row in sc.title_lines for seg in row).strip()[:16] or "2026")
+            or (" ".join(seg[0] for row in sc.title_lines for seg in row).strip() or "2026")
         )
         hdr_sp = _render_year_header(sc.kicker or "FAIT MARQUANT", val_txt)
-        cap_txt = str(sc.data.get("card_label") or sc.data.get("footer_text") or storyboard.topic)[:34]
+        cap_txt = str(sc.data.get("card_label") or sc.data.get("footer_text") or storyboard.topic)
         pol_sp = _render_polaroid(img_rgb, cap_txt, rot_deg=(-2.6 if idx % 2 == 0 else 2.6))
-        events = [(0.06, "whoosh", 0.22), (0.24, "shutter", 0.20)]
+        events = [(0.04, "whoosh", 0.60), (0.22, "shutter", 0.72), (0.48, "pop_soft", 0.48)]
 
         def draw_polaroid_scene(t: float, dur: float, h=hdr_sp, p=pol_sp) -> np.ndarray:
             fr = walnut_bg.copy()

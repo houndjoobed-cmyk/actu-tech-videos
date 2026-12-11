@@ -11,11 +11,13 @@
   "tts": {
     "provider": "auto",
     "elevenlabs_model": "eleven_flash_v2_5",
-    "elevenlabs_voice_id": "onwK4e9ZLuTAKqWW03F9",
-    "elevenlabs_voice_news": "JBFqnCBsd6RMkjVDRZzb",
-    "elevenlabs_voice_concept": "onwK4e9ZLuTAKqWW03F9",
+    "elevenlabs_voice_id": "3mmkJpdLC82UM9M3nzwh",
+    "elevenlabs_voice_news": "siSFVAngYKo0NHsyejNa",
+    "elevenlabs_voice_concept": "3mmkJpdLC82UM9M3nzwh",
     "edge_voice": "fr-FR-RemyMultilingualNeural",
-    "edge_rate": "+6%",
+    "edge_voice_news": "fr-FR-HenriNeural",
+    "edge_voice_concept": "fr-FR-RemyMultilingualNeural",
+    "edge_rate": "+8%",
     "edge_pitch": "+0Hz",
     "fallback_provider": "piper"
   },
@@ -24,5 +26,5 @@
     "news": "11:00",
     "concept": "17:30"
   },
-  "target_duration_seconds": [55, 78]
+  "target_duration_seconds": [52, 68]
 }
