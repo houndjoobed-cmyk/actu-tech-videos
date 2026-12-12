@@ -395,6 +395,40 @@
         ],
         "mean_volume_db": -14.0
       }
+    },
+    {
+      "video_id": "20261212-100129-new",
+      "mode": "news",
+      "topic": "Fuite de 4 300 dépôts internes chez GitHub",
+      "title": "GitHub : 4 300 dépôts piratés et des données clients exposées ! #Shorts",
+      "version": 1,
+      "status": "pending_approval",
+      "created_at": "2026-12-12T10:01:29.827457+00:00",
+      "updated_at": "2026-12-12T10:08:34.066246+00:00",
+      "stats": {
+        "duration_sec": 38.73,
+        "size_mb": 3.46,
+        "frames": 1162,
+        "elapsed_sec": 46.2,
+        "tts_engine": "edge-tts (fr-FR-HenriNeural)",
+        "render_engine": "html-gsap-chromium",
+        "qa_sheet_path": "/home/circleci/project/output/qa_sheet.jpg"
+      },
+      "qa": {
+        "passed": false,
+        "score": 7,
+        "auto_retried": true,
+        "auto_fixed": [
+          "s07: emphasis_word '(vide)' → 'contrôlez'"
+        ],
+        "blocking": [
+          "s07 (callout) : L'illustration en arrière-plan sous les deux cartes affiche des panneaux d'interface très visibles contenant du texte anglais charabia généré par IA (« ASSST », « Clivside Petmissions », « ACCSST », « Perard bglion », « Applifications aduliet enagess », « Potland access », « Fee nef cantsol »), ce qui constitue un défaut de texte anglais non intentionnel et de fautes/charabia à l'écran (points 4 et 7)."
+        ],
+        "warnings": [
+          "s06 (checklist) : Le kicker « REFLEXES URGENTS » est affiché sans accent sur le premier E (« RÉFLEXES » dans le manifeste)."
+        ],
+        "mean_volume_db": -14.0
+      }
     }
   ]
 }
