@@ -429,6 +429,38 @@
         ],
         "mean_volume_db": -14.0
       }
+    },
+    {
+      "video_id": "20261212-163137-con",
+      "mode": "concept",
+      "topic": "Failles XSS et injections SQL expliquées simplement",
+      "title": "XSS et injection SQL expliquées : comment attaquent les hackers #Shorts",
+      "version": 1,
+      "status": "pending_approval",
+      "created_at": "2026-12-12T16:31:37.769884+00:00",
+      "updated_at": "2026-12-12T16:33:32.015225+00:00",
+      "topic_id": "xss-sqli",
+      "stats": {
+        "duration_sec": 36.3,
+        "size_mb": 2.22,
+        "frames": 1088,
+        "elapsed_sec": 68.9,
+        "tts_engine": "edge-tts (fr-FR-RemyMultilingualNeural)",
+        "render_engine": "html-gsap-chromium",
+        "qa_sheet_path": "/home/circleci/project/output/qa_sheet.jpg"
+      },
+      "qa": {
+        "passed": true,
+        "score": 9,
+        "auto_retried": false,
+        "auto_fixed": [],
+        "blocking": [],
+        "warnings": [
+          "s05 : la barre de recherche affiche « Prévention faille XSS web » alors que la scène explique le fonctionnement de l'attaque XSS (mineur, aucun défaut bloquant).",
+          "s02 : le template cards4 affiche 3 cartes bien équilibrées sans troncature."
+        ],
+        "mean_volume_db": -13.8
+      }
     }
   ]
 }
