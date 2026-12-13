@@ -618,6 +618,38 @@
         ],
         "mean_volume_db": -17.3
       }
+    },
+    {
+      "video_id": "20261213-190342-chi",
+      "mode": "chibi",
+      "topic": "MarkItDown, l'outil open source pour booster ton IA",
+      "title": "Cet outil open source rend ChatGPT et Claude 10x plus efficaces #Shorts",
+      "version": 1,
+      "status": "pending_approval",
+      "created_at": "2026-12-13T19:03:42.565124+00:00",
+      "updated_at": "2026-12-13T19:06:58.569918+00:00",
+      "stats": {
+        "duration_sec": 39.7,
+        "size_mb": 4.64,
+        "frames": 1191,
+        "elapsed_sec": 54.0,
+        "tts_engine": "edge-tts (fr-FR-RemyMultilingualNeural)",
+        "render_engine": "html-gsap-chibi",
+        "qa_sheet_path": "/home/circleci/project/output/qa_sheet.jpg"
+      },
+      "qa": {
+        "passed": true,
+        "score": 10,
+        "auto_retried": true,
+        "auto_fixed": [
+          "s03: points concis générés pour limitation"
+        ],
+        "blocking": [],
+        "warnings": [
+          "Les 8 scènes respectent parfaitement la charte graphique et le manifeste des scènes de la vidéo Actu Tech."
+        ],
+        "mean_volume_db": -17.3
+      }
     }
   ]
 }
