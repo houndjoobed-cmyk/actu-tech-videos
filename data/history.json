@@ -524,6 +524,40 @@
         ],
         "mean_volume_db": -13.9
       }
+    },
+    {
+      "video_id": "20261213-171418-saa",
+      "mode": "saas",
+      "topic": "Automatiser vos rapports clients en 1 clic avec l'IA",
+      "title": "Automatiser ses rapports clients en 1 clic avec l'IA #Shorts",
+      "version": 1,
+      "status": "pending_approval",
+      "created_at": "2026-12-13T17:14:18.625102+00:00",
+      "updated_at": "2026-12-13T17:17:37.667229+00:00",
+      "stats": {
+        "duration_sec": 42.93,
+        "size_mb": 2.47,
+        "frames": 1288,
+        "elapsed_sec": 55.2,
+        "tts_engine": "edge-tts (fr-FR-RemyMultilingualNeural)",
+        "render_engine": "html-gsap-saas",
+        "qa_sheet_path": "/home/circleci/project/output/qa_sheet.jpg"
+      },
+      "qa": {
+        "passed": false,
+        "score": 5,
+        "auto_retried": true,
+        "auto_fixed": [],
+        "blocking": [
+          "s05 (checklist) : texte tronqué et fautes d'orthographe dans la liste — « Charte graphique respect » est coupé (au lieu de « respectée ») et « Recommandations concrète » manque l'accord au pluriel (« concrètes »).",
+          "s04 (big_stat) : élément visuel/statistique manquant — la scène n'affiche pas la statistique clé (« 85 % ») et se rabat sur deux cartes génériques identiques à s01, s06 et s07 (« Workflow instantané » / « Sécurité native »).",
+          "s03 (cards4) : contenu incomplet — le titre annonce « 4 ÉTAPES SANS EFFORT » mais seules 3 cartes sont affichées (l'étape d'export PDF manque)."
+        ],
+        "warnings": [
+          "s01, s04, s06 et s07 affichent exactement les mêmes deux cartes génériques (« Workflow instantané » et « Sécurité native ») au lieu de contenus spécifiques à chaque scène (statistique pour s04, mise en garde pour s06, astuce de prompt pour s07)."
+        ],
+        "mean_volume_db": -17.3
+      }
     }
   ]
 }
