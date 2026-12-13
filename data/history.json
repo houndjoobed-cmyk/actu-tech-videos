@@ -586,6 +586,38 @@
         "warnings": [],
         "mean_volume_db": -17.3
       }
+    },
+    {
+      "video_id": "20261213-184617-pop",
+      "mode": "pop",
+      "topic": "Comment fonctionnent les Agents IA en 4 étapes",
+      "title": "Comment fonctionnent les Agents IA en 4 étapes #Shorts",
+      "version": 1,
+      "status": "pending_approval",
+      "created_at": "2026-12-13T18:46:17.594178+00:00",
+      "updated_at": "2026-12-13T18:49:14.005850+00:00",
+      "stats": {
+        "duration_sec": 34.17,
+        "size_mb": 1.84,
+        "frames": 1025,
+        "elapsed_sec": 42.2,
+        "tts_engine": "edge-tts (fr-FR-RemyMultilingualNeural)",
+        "render_engine": "html-gsap-pop",
+        "qa_sheet_path": "/home/circleci/project/output/qa_sheet.jpg"
+      },
+      "qa": {
+        "passed": false,
+        "score": 7,
+        "auto_retried": true,
+        "auto_fixed": [],
+        "blocking": [
+          "s01 (hook) : le texte de la barre jaune est tronqué avec des points de suspension (« Comment fonctionnent les Agents IA en 4... »), en violation du point 1."
+        ],
+        "warnings": [
+          "s06 (limitation) : les libellés « Autonomie rapide » et « Bonne pratique » avec coche verte sont un peu génériques pour illustrer un risque à surveiller."
+        ],
+        "mean_volume_db": -17.3
+      }
     }
   ]
 }
