@@ -194,6 +194,13 @@ function buildWizardPromptKeyboard(mode, aspect = "9:16") {
 }
 
 async function sendMainMenu(env) {
+  const synced = env.BOT_STATE ? await env.BOT_STATE.get("menu_cmds_v1") : null;
+  if (!synced) {
+    const res = await tgApi(env, "setMyCommands", { commands: BOT_COMMANDS }).catch(() => null);
+    if (res?.ok && env.BOT_STATE) {
+      await env.BOT_STATE.put("menu_cmds_v1", "1", { expirationTtl: 86400 });
+    }
+  }
   await tgSend(
     env,
     "🎬 <b>Studio Actu Tech — Choisis un format vidéo</b>\n\n" +
