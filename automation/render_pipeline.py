@@ -1484,7 +1484,10 @@ def _build_sfx_cache() -> dict[str, np.ndarray]:
 
 
 def _build_music_bed(n_samples: int, total: float, mode: str) -> np.ndarray:
+    fallback_track = "news" if mode in ("news", "docu", "story3d") else "concept"
     custom_mp3 = REPO_ROOT / "assets" / "music" / f"{mode}.mp3"
+    if not custom_mp3.is_file():
+        custom_mp3 = REPO_ROOT / "assets" / "music" / f"{fallback_track}.mp3"
     if custom_mp3.is_file():
         try:
             loop = _decode_audio_mono(custom_mp3, _find_ffmpeg()).astype(np.float64)
@@ -1555,20 +1558,25 @@ def _build_music_bed(n_samples: int, total: float, mode: str) -> np.ndarray:
             chord = prog[(bar // 2) % 4]
             pos = b % 4
             if pos in (0, 2):
-                music[o : o + len(kick)] += kick[: n_samples - o] * 0.65
+                seg_k = kick * 0.65
+                music[o : o + len(seg_k)] += seg_k[: n_samples - o]
             music[o : o + len(brush)] += brush[: n_samples - o]
             o2 = o + int((beat * 0.5) * SR)
             if o2 < n_samples:
-                music[o2 : o2 + len(brush)] += brush[: n_samples - o2] * 0.6
+                seg_b2 = brush * 0.6
+                music[o2 : o2 + len(seg_b2)] += seg_b2[: n_samples - o2]
             if pos == 0:
                 d_pad = beat * 4.2
                 t_c = _tarr(d_pad)
                 env_c = np.minimum(t_c / 0.08, 1.0) * np.exp(-t_c * 0.9)
-                ep = sum(
-                    np.sin(2 * np.pi * note_f(m) * t_c) + 0.16 * np.sin(4 * np.pi * note_f(m) * t_c)
-                    for m in chord[1]
-                ) / 4.0
-                music[o : o + len(ep)] += ep[: n_samples - o] * env_c * 0.36
+                ep = (
+                    sum(
+                        np.sin(2 * np.pi * note_f(m) * t_c) + 0.16 * np.sin(4 * np.pi * note_f(m) * t_c)
+                        for m in chord[1]
+                    )
+                    / 4.0
+                ) * env_c * 0.36
+                music[o : o + len(ep)] += ep[: n_samples - o]
                 fb = note_f(chord[0] - 12)
                 bass = np.sin(2 * np.pi * fb * t_c) * np.exp(-t_c * 1.4) * 0.45
                 music[o : o + len(bass)] += bass[: n_samples - o]
