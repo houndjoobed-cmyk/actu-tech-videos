@@ -36,6 +36,28 @@ export default {
       return handleAiImage(request, env);
     }
 
+    if (request.method === "GET" && url.pathname === "/terms") {
+      return new Response(renderLegalPage("terms"), {
+        status: 200,
+        headers: { "Content-Type": "text/html; charset=utf-8" },
+      });
+    }
+    if (request.method === "GET" && url.pathname === "/privacy") {
+      return new Response(renderLegalPage("privacy"), {
+        status: 200,
+        headers: { "Content-Type": "text/html; charset=utf-8" },
+      });
+    }
+    if (request.method === "GET" && url.pathname === "/tiktok/callback") {
+      return new Response(renderTikTokCallbackPage(url), {
+        status: 200,
+        headers: {
+          "Content-Type": "text/html; charset=utf-8",
+          "Cache-Control": "no-store",
+        },
+      });
+    }
+
     if (request.method === "GET") {
       return new Response("Actu Tech Telegram Webhook OK (8 formats + Menu)", { status: 200 });
     }
@@ -645,4 +667,104 @@ async function handleAiImage(request, env) {
     status: 200,
     headers: { "Content-Type": "image/png", "Cache-Control": "no-store" },
   });
+}
+
+function renderHtmlShell(title, bodyHtml) {
+  return `<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>${escapeHtml(title)}</title>
+  <style>
+    body { margin: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background: #0b1220; color: #e2e8f0; display: flex; min-height: 100vh; align-items: center; justify-content: center; padding: 24px; }
+    .card { max-width: 680px; width: 100%; background: #132238; border: 1px solid #233858; border-radius: 16px; padding: 28px; box-shadow: 0 20px 50px rgba(0,0,0,0.45); }
+    h1 { margin-top: 0; font-size: 1.5rem; color: #ffffff; }
+    p, li { line-height: 1.6; color: #cbd5e1; }
+    code { display: block; background: #09101d; border: 1px solid #2b4266; border-radius: 10px; padding: 14px; color: #38bdf8; font-size: 0.95rem; word-break: break-all; margin: 14px 0; }
+    button { background: #2563eb; color: #fff; border: 0; border-radius: 10px; padding: 10px 18px; font-weight: 600; cursor: pointer; font-size: 0.95rem; }
+    button:hover { background: #1d4ed8; }
+    .muted { color: #94a3b8; font-size: 0.875rem; margin-top: 16px; }
+  </style>
+</head>
+<body>
+  <main class="card">${bodyHtml}</main>
+</body>
+</html>`;
+}
+
+function renderLegalPage(kind) {
+  if (kind === "terms") {
+    return renderHtmlShell(
+      "Conditions d'utilisation — Actu Tech Publisher",
+      `<h1>Conditions d'utilisation — Actu Tech Publisher</h1>
+       <p><strong>Actu Tech Publisher</strong> est un outil privé d'automatisation éditoriale destiné exclusivement à la publication de vidéos courtes et éducatives sur la chaîne <strong>Actu Tech IA &amp; Cybersécurité</strong> (<code>@actutechia</code>).</p>
+       <ul>
+         <li>Utilisation strictement réservée au propriétaire autorisé de la chaîne.</li>
+         <li>Publication réalisée uniquement via les API officielles TikTok Content Posting API avec consentement OAuth2 explicite de l'administrateur.</li>
+         <li>Aucune fonctionnalité ouverte au public ni commercialisation de données tiers.</li>
+       </ul>
+       <p class="muted">Dernière mise à jour : 2026 — Actu Tech IA &amp; Cybersécurité.</p>`
+    );
+  }
+  return renderHtmlShell(
+    "Politique de confidentialité — Actu Tech Publisher",
+    `<h1>Politique de confidentialité — Actu Tech Publisher</h1>
+     <p><strong>Actu Tech Publisher</strong> respecte la confidentialité des données et applique le principe de minimisation stricte :</p>
+     <ul>
+       <li>Seuls les jetons OAuth2 autorisés par le propriétaire du compte TikTok <strong>@actutechia</strong> sont stockés de manière chiffrée pour envoyer les vidéos générées dans ses brouillons ou publications.</li>
+       <li>Aucune donnée personnelle d'utilisateurs tiers n'est collectée, vendue ou partagée.</li>
+       <li>L'accès peut être révoqué à tout moment depuis les paramètres de sécurité du compte TikTok.</li>
+     </ul>
+     <p class="muted">Contact : administrateur de la chaîne @actutechia.</p>`
+  );
+}
+
+function renderTikTokCallbackPage(url) {
+  const code = url.searchParams.get("code") || "";
+  const scopes = url.searchParams.get("scopes") || "";
+  const state = url.searchParams.get("state") || "";
+  const error = url.searchParams.get("error") || "";
+  const errorDesc = url.searchParams.get("error_description") || "";
+
+  if (code) {
+    return renderHtmlShell(
+      "Autorisation TikTok reçue — Actu Tech Publisher",
+      `<h1>✅ Autorisation TikTok reçue !</h1>
+       <p>La connexion OAuth2 pour <strong>Actu Tech Publisher</strong> a réussi. Copie ce code ou reviens simplement dans le chat :</p>
+       <code id="tiktok-code">${escapeHtml(code)}</code>
+       ${scopes ? `<p class="muted">Scopes accordés : ${escapeHtml(scopes)}</p>` : ""}
+       ${state ? `<p class="muted">État : ${escapeHtml(state)}</p>` : ""}
+       <button id="copy-btn" type="button">Copier le code</button>
+       <span id="copy-status" class="muted" style="margin-left:10px;"></span>
+       <script>
+         document.getElementById("copy-btn").addEventListener("click", async () => {
+           const val = document.getElementById("tiktok-code").textContent || "";
+           try {
+             await navigator.clipboard.writeText(val);
+             document.getElementById("copy-status").textContent = "Code copié !";
+           } catch {
+             document.getElementById("copy-status").textContent = "Sélectionne le code ci-dessus pour le copier.";
+           }
+         });
+       </script>`
+    );
+  }
+
+  if (error) {
+    return renderHtmlShell(
+      "Erreur d'autorisation TikTok — Actu Tech Publisher",
+      `<h1>❌ Autorisation TikTok refusée ou échouée</h1>
+       <p>Erreur : <strong>${escapeHtml(error)}</strong></p>
+       ${errorDesc ? `<p>${escapeHtml(errorDesc)}</p>` : ""}
+       <p class="muted">Reviens dans le chat pour relancer l'autorisation si besoin.</p>`
+    );
+  }
+
+  return renderHtmlShell(
+    "Callback TikTok — Actu Tech Publisher",
+    `<h1>ℹ️ Endpoint de redirection TikTok OAuth2</h1>
+     <p>Aucun code d'autorisation n'est présent dans l'URL actuelle.</p>
+     <p class="muted">Cet endpoint attend les paramètres <code>?code=...</code> renvoyés par TikTok après validation.</p>`
+  );
 }

@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import html
-import math
 import os
 import pathlib
 import time
@@ -221,8 +220,12 @@ def publish_tiktok(video_path: pathlib.Path, storyboard: VideoStoryboard) -> dic
 
     mode = (os.environ.get("TIKTOK_PUBLISH_MODE", "inbox") or "inbox").strip().lower()
     file_size = video_path.stat().st_size
-    chunk_size = min(file_size, 10 * 1024 * 1024)
-    total_chunks = max(1, math.ceil(file_size / chunk_size))
+    if file_size <= 64 * 1024 * 1024:
+        chunk_size = file_size
+        total_chunks = 1
+    else:
+        chunk_size = 10 * 1024 * 1024
+        total_chunks = max(1, file_size // chunk_size)
 
     headers = {
         "Authorization": f"Bearer {token}",
@@ -270,8 +273,9 @@ def publish_tiktok(video_path: pathlib.Path, storyboard: VideoStoryboard) -> dic
 
     with open(video_path, "rb") as fh:
         offset = 0
-        while offset < file_size:
-            chunk = fh.read(chunk_size)
+        for idx in range(total_chunks):
+            read_size = (file_size - offset) if idx == total_chunks - 1 else chunk_size
+            chunk = fh.read(read_size)
             end = offset + len(chunk) - 1
             put_resp = requests.put(
                 upload_url,
