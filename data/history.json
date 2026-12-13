@@ -493,6 +493,37 @@
         ],
         "mean_volume_db": -13.9
       }
+    },
+    {
+      "video_id": "20261213-163128-con",
+      "mode": "concept",
+      "topic": "MFA et Passkeys FIDO2 : la fin des mots de passe",
+      "title": "MFA et Passkeys FIDO2 : la fin des mots de passe ? #Shorts",
+      "version": 1,
+      "status": "pending_approval",
+      "created_at": "2026-12-13T16:31:28.273643+00:00",
+      "updated_at": "2026-12-13T16:36:01.279991+00:00",
+      "topic_id": "mfa-passkeys",
+      "stats": {
+        "duration_sec": 38.0,
+        "size_mb": 2.28,
+        "frames": 1140,
+        "elapsed_sec": 52.5,
+        "tts_engine": "edge-tts (fr-FR-RemyMultilingualNeural)",
+        "render_engine": "html-gsap-chromium",
+        "qa_sheet_path": "/home/circleci/project/output/qa_sheet.jpg"
+      },
+      "qa": {
+        "passed": true,
+        "score": 9,
+        "auto_retried": true,
+        "auto_fixed": [],
+        "blocking": [],
+        "warnings": [
+          "s02 affiche 3 cartes bien équilibrées bien que le type du manifeste soit cards4."
+        ],
+        "mean_volume_db": -13.9
+      }
     }
   ]
 }
