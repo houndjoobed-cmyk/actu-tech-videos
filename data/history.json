@@ -624,32 +624,32 @@
       "mode": "chibi",
       "topic": "MarkItDown, l'outil open source pour booster ton IA",
       "title": "Cet outil open source rend ChatGPT et Claude 10x plus efficaces #Shorts",
-      "version": 1,
+      "version": 2,
       "status": "pending_approval",
       "created_at": "2026-12-13T19:03:42.565124+00:00",
-      "updated_at": "2026-12-13T19:06:58.569918+00:00",
+      "updated_at": "2026-12-13T19:31:37.306964+00:00",
       "stats": {
-        "duration_sec": 39.7,
-        "size_mb": 4.64,
-        "frames": 1191,
-        "elapsed_sec": 54.0,
+        "duration_sec": 38.9,
+        "size_mb": 4.34,
+        "frames": 1166,
+        "elapsed_sec": 48.4,
         "tts_engine": "edge-tts (fr-FR-RemyMultilingualNeural)",
         "render_engine": "html-gsap-chibi",
-        "qa_sheet_path": "/home/circleci/project/output/qa_sheet.jpg"
+        "qa_sheet_path": "output/qa_sheet.jpg"
       },
       "qa": {
         "passed": true,
         "score": 10,
-        "auto_retried": true,
-        "auto_fixed": [
-          "s03: points concis générés pour limitation"
-        ],
+        "auto_retried": false,
+        "auto_fixed": [],
         "blocking": [],
         "warnings": [
-          "Les 8 scènes respectent parfaitement la charte graphique et le manifeste des scènes de la vidéo Actu Tech."
+          "Les 8 scènes respectent la charte graphique chibi d'Actu Tech.",
+          "La typographie, les contrastes, et les visuels de code/terminal sont parfaitement lisibles et cohérents."
         ],
         "mean_volume_db": -17.3
-      }
+      },
+      "last_feedback": "Il faut revoir l’animation au niveau où tu montrais la capture d’écran de github et aussi la capture n’est pa en bien sortie"
     }
   ]
 }
