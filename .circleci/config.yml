@@ -7,12 +7,24 @@ parameters:
     default: "none"
   mode:
     type: enum
-    enum: ["news", "concept"]
+    enum: ["news", "concept", "chibi", "story3d", "pop", "docu", "saas", "montage"]
     default: "news"
   topic:
     type: string
     default: ""
   topic_b64:
+    type: string
+    default: ""
+  media_file_id:
+    type: string
+    default: ""
+  rush_file_id:
+    type: string
+    default: ""
+  rush_url_b64:
+    type: string
+    default: ""
+  aspect:
     type: string
     default: ""
   video_id:
@@ -135,6 +147,11 @@ jobs:
             PARAM_MODE: << pipeline.parameters.mode >>
             PARAM_TOPIC: << pipeline.parameters.topic >>
             PARAM_TOPIC_B64: << pipeline.parameters.topic_b64 >>
+            PARAM_MEDIA_ID: << pipeline.parameters.media_file_id >>
+            PARAM_RUSH_ID: << pipeline.parameters.rush_file_id >>
+            PARAM_RUSH_URL_B64: << pipeline.parameters.rush_url_b64 >>
+            PARAM_VOICE_ID: << pipeline.parameters.voice_file_id >>
+            PARAM_ASPECT: << pipeline.parameters.aspect >>
             IMAGE_API_URL: https://actu-tech-telegram-webhook.houndjoobed.workers.dev/ai/image
           command: |
             python - \<< 'PY'
@@ -146,10 +163,21 @@ jobs:
             if topic_b64:
                 topic = base64.b64decode(topic_b64).decode("utf-8", errors="replace").strip()
 
-            subprocess.run(
-                ["python", "-m", "automation.cli", "generate", "--mode", mode, "--topic", topic],
-                check=True,
-            )
+            rush_url_b64 = os.environ.get("PARAM_RUSH_URL_B64", "").strip()
+            rush_url = base64.b64decode(rush_url_b64).decode("utf-8", errors="replace").strip() if rush_url_b64 else ""
+
+            cmd = ["python", "-m", "automation.cli", "generate", "--mode", mode, "--topic", topic]
+            for flag, val in [
+                ("--media-file-id", os.environ.get("PARAM_MEDIA_ID", "").strip()),
+                ("--rush-file-id", os.environ.get("PARAM_RUSH_ID", "").strip()),
+                ("--rush-url", rush_url),
+                ("--voice-file-id", os.environ.get("PARAM_VOICE_ID", "").strip()),
+                ("--aspect", os.environ.get("PARAM_ASPECT", "").strip()),
+            ]:
+                if val:
+                    cmd.extend([flag, val])
+
+            subprocess.run(cmd, check=True)
 
             meta = json.load(open("output/meta.json", encoding="utf-8"))
             title = str(meta.get("title", "")).replace("\n", " ").strip()

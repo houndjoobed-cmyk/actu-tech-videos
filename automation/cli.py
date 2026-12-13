@@ -17,7 +17,7 @@ from automation.qa_gate import (
 )
 from automation.render_pipeline import _find_ffmpeg, render_video
 from automation.schema import VideoStoryboard
-from automation.storyboard_gen import generate_storyboard, revise_storyboard
+from automation.storyboard_gen import generate_storyboard, revise_storyboard, transcribe_telegram_voice
 from automation.telegram_bot import (
     TelegramStepReporter,
     download_file,
@@ -127,7 +127,7 @@ def _render_with_qa_loop(
 
     reporter.update("vision_qa", "running", "Analyse planche scènes & audio…")
     ffmpeg_bin = _find_ffmpeg()
-    media_qa = audit_media_metrics(mp4_path, stats, ffmpeg_bin)
+    media_qa = audit_media_metrics(mp4_path, stats, ffmpeg_bin, mode=storyboard.mode)
     qa_sheet = pathlib.Path(stats.get("qa_sheet_path") or (mp4_path.parent / "qa_sheet.jpg"))
     vision_qa = audit_contact_sheet_vision(qa_sheet, storyboard)
 
@@ -161,7 +161,7 @@ def _render_with_qa_loop(
             rules_res_2 = audit_storyboard_rules(storyboard, brand)
             sb_path.write_text(storyboard.model_dump_json(indent=2) + "\n", encoding="utf-8")
             stats = render_video(storyboard, brand, WORK_DIR, mp4_path)
-            media_qa_2 = audit_media_metrics(mp4_path, stats, ffmpeg_bin)
+            media_qa_2 = audit_media_metrics(mp4_path, stats, ffmpeg_bin, mode=storyboard.mode)
             qa_sheet_2 = pathlib.Path(stats.get("qa_sheet_path") or (mp4_path.parent / "qa_sheet.jpg"))
             vision_qa_2 = audit_contact_sheet_vision(qa_sheet_2, storyboard)
 
@@ -204,16 +204,58 @@ def cmd_generate(args: argparse.Namespace) -> None:
     topics_cfg = _load_json(TOPICS_PATH, {"priority_queue": [], "concept_bank": []})
     history = _load_json(HISTORY_PATH, {"videos": []})
 
-    reporter = TelegramStepReporter(mode=args.mode, action="generate", topic_hint=args.topic)
-    reporter.start("storyboard", "Recherche sujet & écriture JSON…")
+    topic_txt = str(getattr(args, "topic", "") or "").strip()
+    reporter = TelegramStepReporter(mode=args.mode, action="generate", topic_hint=topic_txt)
+    reporter.start("storyboard", "Préparation média & écriture scénario…")
 
     try:
+        WORK_DIR.mkdir(parents=True, exist_ok=True)
+        OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
+        context_assets: dict[str, Any] = {}
+        aspect = str(getattr(args, "aspect", "") or "").strip()
+        if aspect in ("9:16", "16:9"):
+            context_assets["aspect_ratio"] = aspect
+
+        voice_fid = str(getattr(args, "voice_file_id", "") or "").strip()
+        if voice_fid:
+            vp = WORK_DIR / "topic_voice.ogg"
+            download_file(voice_fid, vp)
+            transcribed = transcribe_telegram_voice(vp)
+            topic_txt = f"{topic_txt}\n{transcribed}".strip() if topic_txt else transcribed
+            reporter.set_topic(topic_txt)
+
+        media_fid = str(getattr(args, "media_file_id", "") or "").strip()
+        if media_fid:
+            mp = WORK_DIR / "user_media.jpg"
+            download_file(media_fid, mp)
+            context_assets["user_media_path"] = str(mp)
+            context_assets["media_file_id"] = media_fid
+
+        rush_fid = str(getattr(args, "rush_file_id", "") or "").strip()
+        rush_url = str(getattr(args, "rush_url", "") or "").strip()
+        if rush_fid:
+            rp = WORK_DIR / "rush_input.mp4"
+            download_file(rush_fid, rp, max_mb=25)
+            context_assets["rush_local_path"] = str(rp)
+            context_assets["rush_file_id"] = rush_fid
+        elif rush_url:
+            from automation.html_utils import download_url_file
+
+            rp = WORK_DIR / "rush_input.mp4"
+            download_url_file(rush_url, rp, max_mb=250)
+            context_assets["rush_local_path"] = str(rp)
+            context_assets["rush_url"] = rush_url
+
+        if args.mode == "montage" and "rush_local_path" not in context_assets:
+            raise RuntimeError("Aucune vidéo brute reçue pour le format 'montage'.")
+
         storyboard, topic_id = generate_storyboard(
             mode=args.mode,
             brand=brand,
             topics_cfg=topics_cfg,
             history=history,
-            topic_override=args.topic or None,
+            topic_override=topic_txt or None,
+            context_assets=context_assets,
         )
         reporter.set_topic(storyboard.topic)
         reporter.update("storyboard", "done", f"{storyboard.topic} ({len(storyboard.scenes)} scènes)")
@@ -410,8 +452,17 @@ def main() -> None:
     sub = parser.add_subparsers(dest="command", required=True)
 
     p_gen = sub.add_parser("generate")
-    p_gen.add_argument("--mode", choices=["news", "concept"], required=True)
+    p_gen.add_argument(
+        "--mode",
+        choices=["news", "concept", "chibi", "story3d", "pop", "docu", "saas", "montage"],
+        required=True,
+    )
     p_gen.add_argument("--topic", default="")
+    p_gen.add_argument("--media-file-id", default="")
+    p_gen.add_argument("--rush-file-id", default="")
+    p_gen.add_argument("--rush-url", default="")
+    p_gen.add_argument("--voice-file-id", default="")
+    p_gen.add_argument("--aspect", choices=["", "9:16", "16:9"], default="")
     p_gen.add_argument("--send-telegram", action="store_true")
     p_gen.set_defaults(func=cmd_generate)
 

@@ -16,7 +16,27 @@ SceneType = Literal[
     "limitation",
     "callout",
     "outro",
+    "shot",
+    "window",
+    "terminal",
+    "grid",
+    "chapters",
+    "rewind",
+    "toggle",
 ]
+
+VideoMode = Literal["news", "concept", "chibi", "story3d", "pop", "docu", "saas", "montage"]
+
+VIDEO_MODE_LABELS: dict[str, str] = {
+    "news": "Actu Cinéma (9:16)",
+    "concept": "Concept UI (9:16)",
+    "chibi": "Tuto Chibi (9:16)",
+    "story3d": "Story 3D Cutaway (9:16)",
+    "pop": "Pop Mascotte (9:16)",
+    "docu": "Docu Éditorial (9:16)",
+    "saas": "Produit SaaS",
+    "montage": "Studio Montage (9:16)",
+}
 
 ColorName = Literal["ink", "red", "white"]
 PaletteName = Literal["yellow", "green", "peach", "blue", "white", "orange", "red", "gray"]
@@ -107,19 +127,23 @@ class SocialMetadata(BaseModel):
 
 
 class VideoStoryboard(BaseModel):
-    """Complete storyboard defining one vertical video and its social copy."""
+    """Complete storyboard defining one video and its social copy across all 8 formats."""
 
     video_id: str = Field(..., min_length=4, max_length=64)
-    mode: Literal["news", "concept"]
+    mode: VideoMode
+    aspect_ratio: Literal["9:16", "16:9"] = Field(default="9:16")
     topic: str = Field(..., min_length=3, max_length=300)
     version: int = Field(default=1, ge=1)
     created_at: str
     social: SocialMetadata
-    scenes: list[SceneSpec] = Field(..., min_length=6, max_length=14)
+    context_assets: dict[str, Any] = Field(default_factory=dict)
+    scenes: list[SceneSpec] = Field(..., min_length=1, max_length=16)
 
     @model_validator(mode="after")
     def _validate_structure(self) -> "VideoStoryboard":
-        if self.scenes[-1].type != "outro":
+        if self.mode in ("news", "concept", "pop", "chibi", "docu", "saas") and len(self.scenes) < 5:
+            raise ValueError(f"Le format '{self.mode}' nécessite au moins 5 scènes.")
+        if self.mode in ("news", "concept", "pop") and self.scenes[-1].type != "outro":
             raise ValueError("La dernière scène du storyboard doit obligatoirement être de type 'outro'.")
         expected_ids = [f"s{i:02d}" for i in range(1, len(self.scenes) + 1)]
         for scene, expected_id in zip(self.scenes, expected_ids):

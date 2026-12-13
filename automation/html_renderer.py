@@ -14,6 +14,8 @@ import cv2
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
+from automation.html_utils import resolve_chrome_launch_kwargs
+
 
 def _decode_jpeg_rgb(jpg_bytes: bytes) -> np.ndarray:
     arr = np.frombuffer(jpg_bytes, dtype=np.uint8)
@@ -33,28 +35,24 @@ def render_html_to_mp4(
     qa_sheet_path: pathlib.Path,
     ffmpeg_bin: str,
     t_start: float,
+    width: int = 720,
+    height: int = 1280,
 ) -> None:
     """Seek GSAP timeline frame-by-frame in headless Chromium and pipe JPEG frames to FFmpeg."""
     from playwright.sync_api import sync_playwright
 
     n_frames = max(1, int(round(total_dur * fps)))
     file_url = html_path.resolve().as_uri()
-    print(f"[render-html] Lancement Chromium pour {n_frames} frames ({total_dur:.1f}s)…", flush=True)
+    is_landscape = width > height
+    tile_w, tile_h = (480, 270) if is_landscape else (360, 640)
+    cols = 3 if is_landscape else 4
+    print(f"[render-html] Lancement Chromium {width}x{height} pour {n_frames} frames ({total_dur:.1f}s)…", flush=True)
 
     with sync_playwright() as p:
-        browser = p.chromium.launch(
-            headless=True,
-            args=[
-                "--no-sandbox",
-                "--disable-dev-shm-usage",
-                "--disable-gpu-sandbox",
-                "--allow-file-access-from-files",
-                "--autoplay-policy=no-user-gesture-required",
-            ],
-        )
+        browser = p.chromium.launch(**resolve_chrome_launch_kwargs())
         try:
             context = browser.new_context(
-                viewport={"width": 720, "height": 1280},
+                viewport={"width": width, "height": height},
                 device_scale_factor=1,
             )
             page = context.new_page()
@@ -97,7 +95,7 @@ def render_html_to_mp4(
                     {"format": "jpeg", "quality": 88, "fromSurface": True},
                 )
                 rgb = _decode_jpeg_rgb(base64.b64decode(shot["data"]))
-                tile_np = cv2.resize(rgb, (360, 640), interpolation=cv2.INTER_AREA)
+                tile_np = cv2.resize(rgb, (tile_w, tile_h), interpolation=cv2.INTER_AREA)
                 pil_t = Image.fromarray(tile_np)
                 draw = ImageDraw.Draw(pil_t)
                 badge = f"{sc['id']} • {sc['scene'].type}"
@@ -106,13 +104,12 @@ def render_html_to_mp4(
                 tiles.append(np.array(pil_t))
 
             if tiles:
-                cols = 4
                 rows = max(1, math.ceil(len(tiles) / cols))
-                grid = np.full((rows * 640, cols * 360, 3), 24, dtype=np.uint8)
+                grid = np.full((rows * tile_h, cols * tile_w, 3), 24, dtype=np.uint8)
                 for idx_t, tile_np in enumerate(tiles):
                     r = idx_t // cols
                     c = idx_t % cols
-                    grid[r * 640 : (r + 1) * 640, c * 360 : (c + 1) * 360] = tile_np
+                    grid[r * tile_h : (r + 1) * tile_h, c * tile_w : (c + 1) * tile_w] = tile_np
                 cv2.imwrite(str(qa_sheet_path), grid[:, :, ::-1], [cv2.IMWRITE_JPEG_QUALITY, 88])
 
                 p_indices = sorted({0, min(2, len(tiles) - 1), min(len(tiles) // 2, len(tiles) - 1), len(tiles) - 1})

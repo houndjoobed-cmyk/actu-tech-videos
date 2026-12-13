@@ -10,7 +10,7 @@ from typing import Any
 
 import requests
 
-from automation.schema import VideoStoryboard
+from automation.schema import VIDEO_MODE_LABELS, VideoStoryboard
 
 
 def _creds() -> tuple[str, str]:
@@ -121,7 +121,7 @@ class TelegramStepReporter:
         self.enabled: bool = _has_creds()
 
     def _render_html(self) -> str:
-        mode_lbl = "Actu IA / Cyber / Tech" if self.mode == "news" else "Concept Clé Tech"
+        mode_lbl = VIDEO_MODE_LABELS.get(self.mode, self.mode)
         action_lbl = "Révision en cours" if self.action == "revise" else "Production en cours"
         if all(s["status"] in ("done", "warn") for s in self.steps):
             action_lbl = "Production terminée" if self.action != "revise" else "Révision terminée"
@@ -281,7 +281,9 @@ def send_video_for_approval(
     token, chat_id = _creds()
     url = f"https://api.telegram.org/bot{token}/sendVideo"
 
-    mode_label = "Actu IA / Cyber / Tech" if storyboard.mode == "news" else "Concept Clé Tech"
+    mode_label = VIDEO_MODE_LABELS.get(storyboard.mode, storyboard.mode)
+    is_landscape = storyboard.aspect_ratio == "16:9"
+    vw, vh = ("1280", "720") if is_landscape else ("720", "1280")
     tags = " ".join(storyboard.social.hashtags[:6])
     dur_txt = f"{render_stats['duration_sec']} s ({render_stats['size_mb']} Mo)" if render_stats else ""
 
@@ -333,8 +335,8 @@ def send_video_for_approval(
                 "caption": caption_html,
                 "parse_mode": "HTML",
                 "supports_streaming": "true",
-                "width": "720",
-                "height": "1280",
+                "width": vw,
+                "height": vh,
                 "reply_markup": json.dumps(keyboard),
             },
             files={"video": (video_path.name, fh, "video/mp4")},
@@ -344,8 +346,8 @@ def send_video_for_approval(
     return resp.json()
 
 
-def download_file(file_id: str, dest_path: pathlib.Path) -> pathlib.Path:
-    """Download a Telegram file (e.g. voice note .ogg) using its file_id."""
+def download_file(file_id: str, dest_path: pathlib.Path, max_mb: int = 25) -> pathlib.Path:
+    """Download a Telegram file (voice note, photo, or <=20 MB video rush) using its file_id."""
     token, _ = _creds()
     meta_resp = requests.get(
         f"https://api.telegram.org/bot{token}/getFile",
@@ -354,11 +356,21 @@ def download_file(file_id: str, dest_path: pathlib.Path) -> pathlib.Path:
     )
     meta_resp.raise_for_status()
     file_path = meta_resp.json()["result"]["file_path"]
-    dl_resp = requests.get(
-        f"https://api.telegram.org/file/bot{token}/{file_path}",
-        timeout=60,
-    )
-    dl_resp.raise_for_status()
     dest_path.parent.mkdir(parents=True, exist_ok=True)
-    dest_path.write_bytes(dl_resp.content)
+    max_bytes = int(max_mb) * 1024 * 1024
+    written = 0
+    with requests.get(
+        f"https://api.telegram.org/file/bot{token}/{file_path}",
+        stream=True,
+        timeout=180,
+    ) as dl_resp:
+        dl_resp.raise_for_status()
+        with open(dest_path, "wb") as fh:
+            for chunk in dl_resp.iter_content(chunk_size=65536):
+                if not chunk:
+                    continue
+                written += len(chunk)
+                if written > max_bytes:
+                    raise RuntimeError(f"Fichier Telegram trop volumineux (> {max_mb} Mo).")
+                fh.write(chunk)
     return dest_path

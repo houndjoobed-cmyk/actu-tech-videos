@@ -564,12 +564,13 @@ def synthesize_tts(
 
     for scene in storyboard.scenes:
         wav_out = audio_dir / f"{scene.id}.wav"
+        spoken_src = (scene.tts or scene.display).replace("{", "").replace("}", "").replace("[", "").replace("]", "")
         engine_used = ""
         word_bounds: list[tuple[str, float, float]] = []
         if not el_disabled:
             try:
                 dur, s0, s1 = _synthesize_elevenlabs_scene(
-                    text=scene.display,
+                    text=spoken_src,
                     voice_id=el_voice,
                     model_id=el_model,
                     api_key=el_key,
@@ -586,7 +587,7 @@ def synthesize_tts(
         if not engine_used and not edge_disabled:
             try:
                 dur, s0, s1, word_bounds = _synthesize_edge_scene(
-                    text=_phonetize_for_edge(scene.display),
+                    text=_phonetize_for_edge(spoken_src),
                     voice=edge_voice,
                     rate=edge_rate,
                     pitch=edge_pitch,
@@ -603,7 +604,7 @@ def synthesize_tts(
         if not engine_used:
             pv, psyn = _ensure_piper()
             dur, s0, s1 = _synthesize_piper_scene(
-                _phonetize_for_piper(scene.display),
+                _phonetize_for_piper(spoken_src),
                 pv,
                 psyn,
                 wav_out,
@@ -1464,6 +1465,21 @@ def _build_sfx_cache() -> dict[str, np.ndarray]:
     cache.setdefault("ui_pop", cache["pop"])
     cache.setdefault("ui_click", cache["tick"])
     cache.setdefault("boom", cache["impact"])
+    cache.setdefault("chime", cache["ding"])
+    cache.setdefault("fail", cache["impact"])
+    cache.setdefault("coin", cache["ding"])
+
+    if "marker" not in cache:
+        rng_m = np.random.default_rng(99)
+        t_m = np.linspace(0.0, 1.0, int(0.42 * SR))
+        tex = _bp(rng_m.standard_normal(len(t_m)), 950, 4200)
+        cache["marker"] = _norm(tex * (np.sin(np.pi * t_m) ** 0.7), peak=0.60).astype(np.float32)
+    if "keytick" not in cache:
+        rng_k = np.random.default_rng(123)
+        t_k = np.linspace(0.0, 0.032, int(0.032 * SR))
+        click = np.sin(2 * np.pi * 1650 * t_k) * np.exp(-t_k * 240)
+        thock = _lp(rng_k.standard_normal(len(t_k)) * np.exp(-t_k * 160), 2400)
+        cache["keytick"] = _norm(0.45 * click + 0.55 * thock, peak=0.58).astype(np.float32)
     return cache
 
 
@@ -1499,7 +1515,7 @@ def _build_music_bed(n_samples: int, total: float, mode: str) -> np.ndarray:
     rng = np.random.default_rng(17 if mode == "concept" else 42)
     note_f = lambda m: 440.0 * 2.0 ** ((m - 69) / 12.0)
 
-    if mode == "news":
+    if mode in ("news", "docu", "story3d"):
         # Moody cinematic documentary bed: minor drone + soft slow pulse + muted low piano
         bpm = 84
         beat = 60.0 / bpm
@@ -1612,8 +1628,13 @@ def mix_audio(
     fx_gain = 0.44 if mode == "concept" else 0.52
     music_gain = 0.24 if mode == "concept" else 0.20
     mix = voice * 1.0 + fx * fx_gain + music * music_gain
-    mix = np.tanh(mix * 1.15) / np.tanh(1.15)
-    mix = mix / (np.abs(mix).max() + 1e-9) * 0.92
+    mix = np.tanh(mix * 1.10) / np.tanh(1.10)
+    cur_rms = math.sqrt(float(np.mean(mix ** 2)) + 1e-12)
+    target_rms = 10.0 ** (-17.4 / 20.0)
+    mix = mix * (target_rms / cur_rms)
+    pk = float(np.abs(mix).max())
+    if pk > 0.912:
+        mix = np.tanh(mix / pk * 1.35) / math.tanh(1.35) * 0.912
     st = np.stack([mix, mix], axis=1)
     mix_path = work_dir / "mix.wav"
     wf.write(str(mix_path), SR, (np.clip(st, -1.0, 1.0) * 32767).astype(np.int16))
@@ -1681,17 +1702,41 @@ def render_video(
     tts_dir: pathlib.Path | None = None,
     on_progress: Callable[[str, str], None] | None = None,
 ) -> dict[str, Any]:
-    """Full end-to-end TTS, animation rendering, audio mixing, and MP4 encoding."""
+    """Full end-to-end rendering dispatcher across all 8 video formats."""
     work_dir.mkdir(parents=True, exist_ok=True)
     output_mp4.parent.mkdir(parents=True, exist_ok=True)
+
+    if storyboard.mode == "story3d":
+        from automation.pipeline_story3d import render_story3d_video
+
+        return render_story3d_video(
+            storyboard=storyboard,
+            brand=brand,
+            work_dir=work_dir,
+            output_mp4=output_mp4,
+            tts_dir=tts_dir,
+            on_progress=on_progress,
+        )
+
+    if storyboard.mode == "montage":
+        from automation.pipeline_montage import render_montage_video
+
+        return render_montage_video(
+            storyboard=storyboard,
+            brand=brand,
+            work_dir=work_dir,
+            output_mp4=output_mp4,
+            on_progress=on_progress,
+        )
 
     t_start = time.time()
     if on_progress:
         on_progress("audio_start", "Synthèse voix off française…")
     info = synthesize_tts(storyboard, work_dir, brand=brand, tts_dir=tts_dir)
     engines = {str(v.get("engine", "piper")) for v in info.values()}
-    edge_mode_key = "edge_voice_news" if storyboard.mode == "news" else "edge_voice_concept"
-    default_edge = "fr-FR-HenriNeural" if storyboard.mode == "news" else "fr-FR-RemyMultilingualNeural"
+    is_cinematic = storyboard.mode in ("news", "docu")
+    edge_mode_key = "edge_voice_news" if is_cinematic else "edge_voice_concept"
+    default_edge = "fr-FR-HenriNeural" if is_cinematic else "fr-FR-RemyMultilingualNeural"
     edge_voice = (
         os.environ.get("EDGE_TTS_VOICE")
         or brand.get("tts", {}).get(edge_mode_key)
@@ -1707,12 +1752,13 @@ def render_video(
     else:
         tts_engine_label = f"mix ({'+'.join(sorted(engines))})"
 
-    pad_in = 0.03 if storyboard.mode == "concept" else 0.05
-    pad_out = 0.05 if storyboard.mode == "concept" else 0.08
+    pad_in = 0.03 if not is_cinematic else 0.05
+    pad_out = 0.06 if not is_cinematic else 0.08
     timeline: list[dict[str, Any]] = []
     cur_t = 0.0
-    for scene in storyboard.scenes:
-        dur = info[scene.id]["dur"] + pad_in + pad_out
+    for idx_s, scene in enumerate(storyboard.scenes):
+        sc_pad_out = 0.65 if (storyboard.mode == "chibi" and idx_s == len(storyboard.scenes) - 1) else pad_out
+        dur = info[scene.id]["dur"] + pad_in + sc_pad_out
         timeline.append(
             {
                 "id": scene.id,
@@ -1732,126 +1778,50 @@ def render_video(
     }
     print(f"[audio] TTS OK ({len(timeline)} scènes, {total_dur:.1f}s) — préparation visuels & mixage…", flush=True)
 
-    engine_pref = os.environ.get("RENDER_ENGINE", "html").strip().lower()
     ffmpeg_bin = _find_ffmpeg()
     silent_mp4 = work_dir / "silent.mp4"
     preview_sheet_path = output_mp4.parent / "preview_sheet.png"
     qa_sheet_path = output_mp4.parent / "qa_sheet.jpg"
     n_frames = int(total_dur * E.FPS)
-    render_engine_used = "pillow"
-    mix_path: pathlib.Path | None = None
 
-    if engine_pref != "pillow":
-        try:
-            if storyboard.mode == "news":
-                from automation.html_news import build_news_html
+    if storyboard.mode == "news":
+        from automation.html_news import build_news_html as builder_fn
+    elif storyboard.mode == "chibi":
+        from automation.html_chibi import build_chibi_html as builder_fn
+    elif storyboard.mode == "pop":
+        from automation.html_pop import build_pop_html as builder_fn
+    elif storyboard.mode == "docu":
+        from automation.html_docu import build_docu_html as builder_fn
+    elif storyboard.mode == "saas":
+        from automation.html_saas import build_saas_html as builder_fn
+    else:
+        from automation.html_concept import build_concept_html as builder_fn
 
-                html_path, scene_events = build_news_html(
-                    storyboard, brand, timeline, word_timings_by_scene, work_dir
-                )
-            else:
-                from automation.html_concept import build_concept_html
+    html_path, scene_events = builder_fn(storyboard, brand, timeline, word_timings_by_scene, work_dir)
+    print(f"[render-html] HTML généré ({html_path.name}), mixage audio…", flush=True)
+    mix_path = mix_audio(timeline, scene_events, total_dur, work_dir, mode=storyboard.mode)
+    print(f"[audio] mix.wav prêt ({round(time.time() - t_start, 1)}s)", flush=True)
+    if on_progress:
+        on_progress("audio_done", f"{tts_engine_label} + SFX + musique")
+        on_progress("render_start", f"Rendu HTML/GSAP {storyboard.mode} ({round(total_dur, 1)}s)…")
 
-                html_path, scene_events = build_concept_html(
-                    storyboard, brand, timeline, word_timings_by_scene, work_dir
-                )
+    from automation.html_renderer import render_html_to_mp4
 
-            print(f"[render-html] HTML généré ({html_path.name}), mixage audio…", flush=True)
-            mix_path = mix_audio(timeline, scene_events, total_dur, work_dir, mode=storyboard.mode)
-            print(f"[audio] mix.wav prêt ({round(time.time() - t_start, 1)}s)", flush=True)
-            if on_progress:
-                on_progress("audio_done", f"{tts_engine_label} + SFX + musique")
-                on_progress("render_start", f"Rendu HTML/GSAP {len(timeline)} scènes ({round(total_dur, 1)}s)…")
-
-            from automation.html_renderer import render_html_to_mp4
-
-            render_html_to_mp4(
-                html_path=html_path,
-                timeline=timeline,
-                total_dur=total_dur,
-                fps=E.FPS,
-                silent_mp4=silent_mp4,
-                preview_sheet_path=preview_sheet_path,
-                qa_sheet_path=qa_sheet_path,
-                ffmpeg_bin=ffmpeg_bin,
-                t_start=t_start,
-            )
-            render_engine_used = "html-gsap-chromium"
-        except Exception as exc:
-            print(f"[render] HTML/Chromium renderer unavailable ({exc}), falling back to Pillow renderer", flush=True)
-            render_engine_used = "pillow-fallback"
-
-    if render_engine_used != "html-gsap-chromium":
-        if storyboard.mode == "news":
-            from automation.style_news import build_news_renderer
-
-            frame_at, scene_events = build_news_renderer(
-                storyboard, brand, timeline, word_timings_by_scene, work_dir
-            )
-        else:
-            from automation.style_concept import build_concept_renderer
-
-            frame_at, scene_events = build_concept_renderer(
-                storyboard, brand, timeline, word_timings_by_scene, work_dir
-            )
-
-        mix_path = mix_audio(timeline, scene_events, total_dur, work_dir, mode=storyboard.mode)
-        if on_progress:
-            on_progress("audio_done", f"{tts_engine_label} + SFX + musique")
-            on_progress("render_start", f"Encodage {len(timeline)} scènes ({round(total_dur, 1)}s)…")
-
-        sheet_indices = sorted({0, min(2, len(timeline) - 1), min(len(timeline) // 2, len(timeline) - 1), len(timeline) - 1})
-        sheet_imgs = []
-        for idx in sheet_indices:
-            sc = timeline[idx]
-            gt = sc["start"] + min(sc["D"] - 0.3, sc["D"] * 0.78)
-            sheet_imgs.append(cv2.resize(frame_at(gt), (360, 640), interpolation=cv2.INTER_AREA))
-        if sheet_imgs:
-            cv2.imwrite(str(preview_sheet_path), np.hstack(sheet_imgs)[:, :, ::-1])
-
-        qa_sheet_path = _build_full_qa_sheet(timeline, frame_at, qa_sheet_path)
-
-        proc = subprocess.Popen(
-            [
-                ffmpeg_bin,
-                "-y",
-                "-v",
-                "error",
-                "-f",
-                "rawvideo",
-                "-pix_fmt",
-                "rgb24",
-                "-s",
-                f"{E.W}x{E.H}",
-                "-r",
-                str(E.FPS),
-                "-i",
-                "-",
-                "-c:v",
-                "libx264",
-                "-preset",
-                "veryfast",
-                "-crf",
-                "19",
-                "-pix_fmt",
-                "yuv420p",
-                "-movflags",
-                "+faststart",
-                str(silent_mp4),
-            ],
-            stdin=subprocess.PIPE,
-        )
-        assert proc.stdin is not None
-        for k in range(n_frames):
-            proc.stdin.write(frame_at(k / E.FPS).tobytes())
-            if k % 150 == 0:
-                print(f"[render] frame {k}/{n_frames} ({round(time.time() - t_start, 1)}s)", flush=True)
-        proc.stdin.close()
-        rc = proc.wait()
-        if rc != 0:
-            raise RuntimeError(f"ffmpeg silent encode failed with code {rc}")
-
-    assert mix_path is not None
+    vw, vh = (1280, 720) if storyboard.aspect_ratio == "16:9" else (720, 1280)
+    render_html_to_mp4(
+        html_path=html_path,
+        timeline=timeline,
+        total_dur=total_dur,
+        fps=E.FPS,
+        silent_mp4=silent_mp4,
+        preview_sheet_path=preview_sheet_path,
+        qa_sheet_path=qa_sheet_path,
+        ffmpeg_bin=ffmpeg_bin,
+        t_start=t_start,
+        width=vw,
+        height=vh,
+    )
+    render_engine_used = f"html-gsap-{storyboard.mode}"
 
     subprocess.run(
         [

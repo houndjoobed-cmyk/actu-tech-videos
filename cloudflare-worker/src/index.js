@@ -1,3 +1,34 @@
+const MODE_META = {
+  news: { label: "Actu Cinéma", icon: "📰", need: "Envoie le sujet d'actu (texte, vocal 🎤 ou photo), ou clique sur <b>Sujet auto</b> (RSS du jour)." },
+  concept: { label: "Concept UI", icon: "🧠", need: "Quel concept tech dois-je expliquer ? (ou clique sur <b>Sujet auto</b>)." },
+  chibi: { label: "Tuto Chibi", icon: "🧑‍💻", need: "Donne le nom de l'outil / lien GitHub / sujet du tuto (tu peux aussi joindre une capture d'écran 📸)." },
+  story3d: { label: "Story 3D Cutaway", icon: "🧊", need: "Quelle histoire ou question « Que se passe-t-il si… » veux-tu en 3D ? (ou clique sur <b>Sujet auto</b>)." },
+  pop: { label: "Pop Mascotte", icon: "💥", need: "Quel sujet veux-tu vulgariser en style Pop + Mascotte ? (ou clique sur <b>Sujet auto</b>)." },
+  docu: { label: "Docu Éditorial", icon: "🏛️", need: "Quel sujet documentaire veux-tu traiter (chiffres, contexte ou photo optionnelle) ?" },
+  saas: { label: "Produit SaaS", icon: "✨", need: "Décris ton application/service (+ logo ou capture d'écran optionnelle 📸) et choisis le format ci-dessous." },
+  montage: { label: "Studio Montage", icon: "✂️", need: "Envoie ta <b>vidéo brute (rush)</b> ici (max 20 Mo sur Telegram, ou un lien Google Drive public) avec tes consignes optionnelles." },
+};
+
+const BOT_COMMANDS = [
+  { command: "menu", description: "🎬 Ouvrir le menu visuel des 8 formats" },
+  { command: "news", description: "📰 Actu Tech & Cyber (Docu Cinéma)" },
+  { command: "concept", description: "🧠 Explication Concept (Apple UI)" },
+  { command: "chibi", description: "🧑‍💻 Tuto Outil / GitHub (Blueprint + Chibi)" },
+  { command: "story3d", description: "🧊 Story 3D Cutaway (Zack D Films)" },
+  { command: "pop", description: "💥 Explicatif Pop + Mascotte" },
+  { command: "docu", description: "🏛️ Documentaire Éditorial 1/4–4/4" },
+  { command: "saas", description: "✨ Motion Design Produit / SaaS" },
+  { command: "montage", description: "✂️ Studio Montage (Rush vidéo réel)" },
+  { command: "status", description: "📊 Statut du pipeline cloud" },
+  { command: "cancel", description: "❌ Annuler la demande en cours" },
+];
+
+const PERSISTENT_KEYBOARD = {
+  keyboard: [[{ text: "🎬 Menu Formats" }], [{ text: "📊 Statut" }, { text: "❌ Annuler" }]],
+  resize_keyboard: true,
+  is_persistent: true,
+};
+
 export default {
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
@@ -6,7 +37,7 @@ export default {
     }
 
     if (request.method === "GET") {
-      return new Response("Actu Tech Telegram Webhook OK", { status: 200 });
+      return new Response("Actu Tech Telegram Webhook OK (8 formats + Menu)", { status: 200 });
     }
     if (request.method !== "POST") {
       return new Response("Method Not Allowed", { status: 405 });
@@ -14,9 +45,19 @@ export default {
 
     if (env.TELEGRAM_WEBHOOK_SECRET) {
       const hdr = request.headers.get("X-Telegram-Bot-Api-Secret-Token") || "";
-      if (hdr !== env.TELEGRAM_WEBHOOK_SECRET) {
+      const auth = request.headers.get("Authorization") || "";
+      const bearer = auth.startsWith("Bearer ") ? auth.slice(7).trim() : "";
+      if (hdr !== env.TELEGRAM_WEBHOOK_SECRET && bearer !== env.TELEGRAM_WEBHOOK_SECRET) {
         return new Response("Unauthorized", { status: 401 });
       }
+    }
+
+    if (url.pathname === "/setup-menu") {
+      const res = await setupBotMenu(env);
+      return new Response(JSON.stringify(res), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
     }
 
     const update = await request.json();
@@ -40,13 +81,10 @@ export default {
     ctx.waitUntil(
       (async () => {
         try {
-          await triggerGenerate(env, mode, "");
+          await triggerGenerate(env, mode, {});
         } catch (err) {
           console.error("Scheduled error:", err);
-          await tgSend(
-            env,
-            `⚠️ Erreur planification (${mode}) : ${escapeHtml(String(err.message || err))}`
-          );
+          await tgSend(env, `⚠️ Erreur planification (${mode}) : ${escapeHtml(String(err.message || err))}`);
         }
       })()
     );
@@ -58,10 +96,7 @@ function isAuthorizedChat(chatId, env) {
 }
 
 function escapeHtml(text) {
-  return String(text)
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;");
+  return String(text).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 }
 
 function utf8ToBase64(text) {
@@ -76,22 +111,7 @@ function utf8ToBase64(text) {
 }
 
 function isCircleCiEnabled(env) {
-  return Boolean(
-    String(env.CIRCLECI_TOKEN || "").trim() &&
-      String(env.CIRCLECI_PROJECT_SLUG || "").trim()
-  );
-}
-
-function getRunnerBaseUrl(env) {
-  return String(env.RUNNER_URL || "").trim().replace(/\/+$/, "");
-}
-
-function getRunnerSecret(env) {
-  return String(env.RUNNER_API_SECRET || env.TELEGRAM_WEBHOOK_SECRET || "").trim();
-}
-
-function sleep(ms) {
-  return new Promise((resolve) => setTimeout(resolve, ms));
+  return Boolean(String(env.CIRCLECI_TOKEN || "").trim() && String(env.CIRCLECI_PROJECT_SLUG || "").trim());
 }
 
 async function tgApi(env, method, body) {
@@ -112,6 +132,85 @@ async function tgSend(env, text, extra = {}) {
   });
 }
 
+async function getWizardState(env, chatId) {
+  if (!env.BOT_STATE) return null;
+  const raw = await env.BOT_STATE.get(`wizard:${chatId}`);
+  if (!raw) return null;
+  try {
+    return JSON.parse(raw);
+  } catch {
+    return null;
+  }
+}
+
+async function setWizardState(env, chatId, state) {
+  if (!env.BOT_STATE) return;
+  await env.BOT_STATE.put(`wizard:${chatId}`, JSON.stringify(state), { expirationTtl: 1800 });
+}
+
+async function clearWizardState(env, chatId) {
+  if (!env.BOT_STATE) return;
+  await env.BOT_STATE.delete(`wizard:${chatId}`);
+}
+
+function buildFormatMenuInline() {
+  return {
+    inline_keyboard: [
+      [
+        { text: "📰 Actu Cinéma", callback_data: "fmt:news" },
+        { text: "🧠 Concept UI", callback_data: "fmt:concept" },
+      ],
+      [
+        { text: "🧑‍💻 Tuto Chibi", callback_data: "fmt:chibi" },
+        { text: "🧊 Story 3D", callback_data: "fmt:story3d" },
+      ],
+      [
+        { text: "💥 Pop Mascotte", callback_data: "fmt:pop" },
+        { text: "🏛️ Docu Édito", callback_data: "fmt:docu" },
+      ],
+      [
+        { text: "✨ Produit SaaS", callback_data: "fmt:saas" },
+        { text: "✂️ Montage Rush", callback_data: "fmt:montage" },
+      ],
+    ],
+  };
+}
+
+function buildWizardPromptKeyboard(mode, aspect = "9:16") {
+  const rows = [];
+  if (mode === "saas") {
+    const l16 = aspect === "16:9" ? "✅ 16:9 Paysage" : "📺 16:9 Paysage";
+    const l9 = aspect === "9:16" ? "✅ 9:16 Vertical" : "📱 9:16 Vertical";
+    rows.push([
+      { text: l16, callback_data: "w_aspect:saas:16:9" },
+      { text: l9, callback_data: "w_aspect:saas:9:16" },
+    ]);
+  }
+  if (["news", "concept", "story3d", "pop", "chibi", "docu", "saas"].includes(mode)) {
+    rows.push([{ text: "⚡ Sujet auto", callback_data: "w_auto" }]);
+  }
+  rows.push([{ text: "❌ Annuler", callback_data: "w_cancel" }]);
+  return { inline_keyboard: rows };
+}
+
+async function sendMainMenu(env) {
+  await tgSend(
+    env,
+    "🎬 <b>Studio Actu Tech — Choisis un format vidéo</b>\n\n" +
+      "Appuie simplement sur un bouton ci-dessous, puis envoie ton sujet, une note vocale 🎤, une capture 📸 ou un rush vidéo.",
+    { reply_markup: PERSISTENT_KEYBOARD }
+  );
+  return tgSend(env, "📌 <b>Les 8 formats disponibles :</b>", {
+    reply_markup: buildFormatMenuInline(),
+  });
+}
+
+async function setupBotMenu(env) {
+  const cmdRes = await tgApi(env, "setMyCommands", { commands: BOT_COMMANDS });
+  await sendMainMenu(env);
+  return { ok: true, setMyCommands: cmdRes };
+}
+
 async function triggerCircleCi(env, parameters) {
   const slug = String(env.CIRCLECI_PROJECT_SLUG || "").trim();
   const token = String(env.CIRCLECI_TOKEN || "").trim();
@@ -125,10 +224,7 @@ async function triggerCircleCi(env, parameters) {
       Accept: "application/json",
       "User-Agent": "actu-tech-telegram-worker",
     },
-    body: JSON.stringify({
-      branch,
-      parameters,
-    }),
+    body: JSON.stringify({ branch, parameters }),
   });
   if (!res.ok) {
     const txt = await res.text();
@@ -137,250 +233,183 @@ async function triggerCircleCi(env, parameters) {
   return res.json();
 }
 
-async function callRunner(env, path, payload) {
-  const base = getRunnerBaseUrl(env);
-  const secret = getRunnerSecret(env);
-  if (!secret) {
-    throw new Error("RUNNER_API_SECRET / TELEGRAM_WEBHOOK_SECRET manquant.");
-  }
-  const url = `${base}${path}`;
-  const init = {
-    method: "POST",
-    headers: {
-      Authorization: `Bearer ${secret}`,
-      "Content-Type": "application/json",
-      "User-Agent": "actu-tech-telegram-worker",
-    },
-    body: JSON.stringify(payload),
-  };
+async function triggerGenerate(env, mode, opts = {}) {
+  const topic = typeof opts === "string" ? opts : String(opts.topic || "");
+  const mediaFileId = typeof opts === "object" ? String(opts.media_file_id || "") : "";
+  const rushFileId = typeof opts === "object" ? String(opts.rush_file_id || "") : "";
+  const rushUrl = typeof opts === "object" ? String(opts.rush_url || "") : "";
+  const voiceFileId = typeof opts === "object" ? String(opts.voice_file_id || "") : "";
+  const aspect = typeof opts === "object" ? String(opts.aspect || "") : "";
 
-  let res = await fetch(url, init);
-  if (res.status === 502 || res.status === 503 || res.status === 504) {
-    await sleep(2000);
-    res = await fetch(url, init);
-  }
-  if (!res.ok) {
-    const txt = await res.text();
-    throw new Error(`Runner ${path} failed (${res.status}): ${txt.slice(0, 300)}`);
-  }
-  return res.json();
-}
-
-async function githubDispatch(env, eventType, payload) {
-  const res = await fetch(`https://api.github.com/repos/${env.GITHUB_REPO}/dispatches`, {
-    method: "POST",
-    headers: {
-      Authorization: `Bearer ${env.GITHUB_PAT}`,
-      Accept: "application/vnd.github+json",
-      "User-Agent": "actu-tech-telegram-worker",
-      "X-GitHub-Api-Version": "2022-11-28",
-    },
-    body: JSON.stringify({
-      event_type: eventType,
-      client_payload: payload,
-    }),
-  });
-  if (!res.ok) {
-    const txt = await res.text();
-    throw new Error(`GitHub dispatch ${eventType} failed (${res.status}): ${txt}`);
-  }
-}
-
-async function githubTriggerGenerate(env, mode, topic = "") {
-  const branch = env.GITHUB_BRANCH || "main";
-  const res = await fetch(
-    `https://api.github.com/repos/${env.GITHUB_REPO}/actions/workflows/generate.yml/dispatches`,
-    {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${env.GITHUB_PAT}`,
-        Accept: "application/vnd.github+json",
-        "User-Agent": "actu-tech-telegram-worker",
-        "X-GitHub-Api-Version": "2022-11-28",
-      },
-      body: JSON.stringify({
-        ref: branch,
-        inputs: {
-          mode,
-          topic,
-          send_telegram: true,
-        },
-      }),
-    }
-  );
-  if (!res.ok) {
-    const txt = await res.text();
-    throw new Error(`GitHub workflow_dispatch generate.yml failed (${res.status}): ${txt}`);
-  }
-}
-
-async function triggerGenerate(env, mode, topic = "") {
   if (isCircleCiEnabled(env)) {
     return triggerCircleCi(env, {
       action: "generate",
       mode,
       topic_b64: utf8ToBase64(topic),
+      media_file_id: mediaFileId,
+      rush_file_id: rushFileId,
+      rush_url_b64: utf8ToBase64(rushUrl),
+      voice_file_id: voiceFileId,
+      aspect,
     });
   }
-  if (getRunnerBaseUrl(env)) {
-    return callRunner(env, "/api/generate", {
-      mode,
-      topic,
-      send_telegram: true,
-    });
-  }
-  return githubTriggerGenerate(env, mode, topic);
+  throw new Error("CIRCLECI_TOKEN ou CIRCLECI_PROJECT_SLUG manquant.");
 }
 
 async function triggerAction(env, action, payload) {
-  if (isCircleCiEnabled(env)) {
-    if (action === "publish_video") {
-      return triggerCircleCi(env, {
-        action: "publish",
-        video_id: payload.video_id,
-      });
-    }
-    if (action === "reject_video") {
-      return triggerCircleCi(env, {
-        action: "reject",
-        video_id: payload.video_id,
-      });
-    }
-    if (action === "revise_video") {
-      return triggerCircleCi(env, {
-        action: "revise",
-        video_id: payload.video_id,
-        feedback_b64: utf8ToBase64(payload.feedback_text || ""),
-        voice_file_id: payload.voice_file_id || "",
-      });
-    }
-    throw new Error(`Action CircleCI inconnue : ${action}`);
+  if (!isCircleCiEnabled(env)) {
+    throw new Error("CIRCLECI_TOKEN manquant.");
   }
-  if (getRunnerBaseUrl(env)) {
-    const routes = {
-      publish_video: "/api/publish",
-      reject_video: "/api/reject",
-      revise_video: "/api/revise",
-    };
-    const path = routes[action];
-    if (!path) {
-      throw new Error(`Action runner inconnue : ${action}`);
-    }
-    return callRunner(env, path, payload);
+  if (action === "publish_video") {
+    return triggerCircleCi(env, { action: "publish", video_id: payload.video_id });
   }
-  return githubDispatch(env, action, payload);
+  if (action === "reject_video") {
+    return triggerCircleCi(env, { action: "reject", video_id: payload.video_id });
+  }
+  if (action === "revise_video") {
+    return triggerCircleCi(env, {
+      action: "revise",
+      video_id: payload.video_id,
+      feedback_b64: utf8ToBase64(payload.feedback_text || ""),
+      voice_file_id: payload.voice_file_id || "",
+    });
+  }
+  throw new Error(`Action CircleCI inconnue : ${action}`);
 }
 
 async function handleStatus(env) {
-  if (isCircleCiEnabled(env)) {
-    const slug = String(env.CIRCLECI_PROJECT_SLUG || "").trim();
-    const token = String(env.CIRCLECI_TOKEN || "").trim();
-    try {
-      const res = await fetch(`https://circleci.com/api/v2/project/${slug}/pipeline`, {
-        headers: {
-          "Circle-Token": token,
-          Accept: "application/json",
-          "User-Agent": "actu-tech-telegram-worker",
-        },
-      });
-      if (!res.ok) {
-        await tgSend(
-          env,
-          `🟡 CircleCI configuré (<code>${escapeHtml(slug)}</code>) mais API HTTP <code>${res.status}</code>.`
-        );
-        return;
-      }
-      const data = await res.json();
-      const latest = (data.items || [])[0];
-      const latestTxt = latest
-        ? `#${latest.number} • ${latest.state} (${latest.created_at})`
-        : "aucun pipeline encore lancé";
-      await tgSend(
-        env,
-        `🟢 <b>Mode CircleCI actif</b> (<code>${escapeHtml(slug)}</code>)\n` +
-          `• Dernier pipeline : <code>${escapeHtml(latestTxt)}</code>\n` +
-          `• Crons auto : <b>11h00</b> (Actu) et <b>17h30</b> (Concept) UTC+1`
-      );
-    } catch (err) {
-      await tgSend(env, `🔴 Erreur CircleCI : ${escapeHtml(String(err.message || err))}`);
-    }
+  if (!isCircleCiEnabled(env)) {
+    await tgSend(env, "⚙️ CircleCI non configuré dans les secrets du Worker.");
     return;
   }
+  const slug = String(env.CIRCLECI_PROJECT_SLUG || "").trim();
+  const token = String(env.CIRCLECI_TOKEN || "").trim();
+  const res = await fetch(`https://circleci.com/api/v2/project/${slug}/pipeline`, {
+    headers: { "Circle-Token": token, Accept: "application/json", "User-Agent": "actu-tech-telegram-worker" },
+  });
+  if (!res.ok) {
+    await tgSend(env, `🟡 CircleCI HTTP <code>${res.status}</code>.`);
+    return;
+  }
+  const data = await res.json();
+  const latest = (data.items || [])[0];
+  const latestTxt = latest ? `#${latest.number} • ${latest.state} (${latest.created_at})` : "aucun pipeline";
+  await tgSend(
+    env,
+    `🟢 <b>Mode CircleCI actif (8 formats prêts)</b>\n` +
+      `• Dernier pipeline : <code>${escapeHtml(latestTxt)}</code>\n` +
+      `• Crons auto : <b>11h00</b> (Actu) et <b>17h30</b> (Concept) UTC+1`
+  );
+}
 
-  const base = getRunnerBaseUrl(env);
-  if (!base) {
-    await tgSend(
-      env,
-      `⚙️ <b>Mode actuel :</b> GitHub Actions (<code>${escapeHtml(env.GITHUB_REPO || "non défini")}</code>)\n` +
-        `<i>Ajoute le secret CIRCLECI_TOKEN sur Cloudflare pour activer CircleCI.</i>`
-    );
-    return;
-  }
-  try {
-    const res = await fetch(`${base}/health`, {
-      headers: { "User-Agent": "actu-tech-telegram-worker" },
-    });
-    if (!res.ok) {
-      await tgSend(env, `🟡 Runner joignable mais statut HTTP <code>${res.status}</code> (${escapeHtml(base)}).`);
-      return;
-    }
-    const data = await res.json();
-    const cur = data.current_job
-      ? `${data.current_job.type}${data.current_job.mode ? ` (${data.current_job.mode})` : ""}`
-      : "aucune";
-    const last = data.last_job
-      ? `${data.last_job.type} → ${data.last_job.status}`
-      : "aucune";
-    await tgSend(
-      env,
-      `🟢 <b>Runner en ligne</b>\n` +
-        `• URL : ${escapeHtml(base)}\n` +
-        `• File d'attente : <b>${Number(data.queue_size || 0)}</b>\n` +
-        `• Tâche en cours : <code>${escapeHtml(cur)}</code>\n` +
-        `• Dernière tâche : <code>${escapeHtml(last)}</code>`
-    );
-  } catch (err) {
-    await tgSend(env, `🔴 Runner injoignable : ${escapeHtml(String(err.message || err))}`);
-  }
+async function startModeWizard(env, chatId, mode, initialState = {}) {
+  const meta = MODE_META[mode] || MODE_META.news;
+  const aspect = initialState.aspect || (mode === "saas" ? "16:9" : "9:16");
+  const state = {
+    mode,
+    topic: initialState.topic || "",
+    media_file_id: initialState.media_file_id || "",
+    rush_file_id: initialState.rush_file_id || "",
+    rush_url: initialState.rush_url || "",
+    voice_file_id: initialState.voice_file_id || "",
+    aspect,
+  };
+  await setWizardState(env, chatId, state);
+  await tgSend(
+    env,
+    `${meta.icon} <b>Format sélectionné : ${escapeHtml(meta.label)}</b>\n\n${meta.need}`,
+    { reply_markup: buildWizardPromptKeyboard(mode, aspect) }
+  );
+}
+
+async function launchAndConfirm(env, chatId, state) {
+  await clearWizardState(env, chatId);
+  await triggerGenerate(env, state.mode, state);
+  const meta = MODE_META[state.mode] || { icon: "🎬", label: state.mode };
+  const extra = state.topic
+    ? ` sur : <i>${escapeHtml(state.topic.slice(0, 120))}</i>`
+    : state.voice_file_id
+    ? " (d'après ta note vocale 🎤)"
+    : " (sujet auto)";
+  await tgSend(
+    env,
+    `${meta.icon} Génération <b>${escapeHtml(meta.label)}</b> lancée${extra}.\n⏳ Suivi en direct ci-dessous dans quelques secondes.`
+  );
 }
 
 async function handleCallback(cq, env) {
   const chatId = cq.message?.chat?.id;
   if (!isAuthorizedChat(chatId, env)) {
-    await tgApi(env, "answerCallbackQuery", {
-      callback_query_id: cq.id,
-      text: "Accès non autorisé.",
-      show_alert: true,
-    });
+    await tgApi(env, "answerCallbackQuery", { callback_query_id: cq.id, text: "Accès non autorisé.", show_alert: true });
     return;
   }
 
   const data = String(cq.data || "");
+
+  if (data.startsWith("fmt:")) {
+    const mode = data.slice(4);
+    if (!MODE_META[mode]) return;
+    await tgApi(env, "answerCallbackQuery", { callback_query_id: cq.id, text: `Format ${MODE_META[mode].label}` });
+    await startModeWizard(env, chatId, mode);
+    return;
+  }
+
+  if (data.startsWith("w_aspect:")) {
+    const [, mode, ratio] = data.split(":");
+    const state = (await getWizardState(env, chatId)) || { mode: mode || "saas" };
+    state.aspect = ratio === "16:9" ? "16:9" : "9:16";
+    await setWizardState(env, chatId, state);
+    await tgApi(env, "answerCallbackQuery", { callback_query_id: cq.id, text: `Ratio ${state.aspect} sélectionné` });
+    await tgApi(env, "editMessageReplyMarkup", {
+      chat_id: chatId,
+      message_id: cq.message.message_id,
+      reply_markup: buildWizardPromptKeyboard(state.mode, state.aspect),
+    }).catch(() => {});
+    return;
+  }
+
+  if (data === "w_auto") {
+    const state = await getWizardState(env, chatId);
+    if (!state) {
+      await tgApi(env, "answerCallbackQuery", { callback_query_id: cq.id, text: "Session expirée, rouvre /menu." });
+      return;
+    }
+    if (state.mode === "montage" && !state.rush_file_id && !state.rush_url) {
+      await tgApi(env, "answerCallbackQuery", {
+        callback_query_id: cq.id,
+        text: "Le mode Montage exige ta vidéo brute d'abord.",
+        show_alert: true,
+      });
+      return;
+    }
+    await tgApi(env, "answerCallbackQuery", { callback_query_id: cq.id, text: "Lancement en mode auto !" });
+    await launchAndConfirm(env, chatId, state);
+    return;
+  }
+
+  if (data === "w_cancel") {
+    await clearWizardState(env, chatId);
+    await tgApi(env, "answerCallbackQuery", { callback_query_id: cq.id, text: "Demande annulée." });
+    await tgSend(env, "❌ Demande annulée. Appuie sur <b>🎬 Menu Formats</b> quand tu veux.");
+    return;
+  }
+
   const sep = data.indexOf(":");
   if (sep === -1) return;
   const action = data.slice(0, sep);
   const videoId = data.slice(sep + 1);
 
   if (action === "pub") {
-    await tgApi(env, "answerCallbackQuery", {
-      callback_query_id: cq.id,
-      text: "Publication lancée sur les réseaux !",
-    });
+    await tgApi(env, "answerCallbackQuery", { callback_query_id: cq.id, text: "Publication lancée sur les réseaux !" });
     await triggerAction(env, "publish_video", { video_id: videoId });
     await tgApi(env, "editMessageReplyMarkup", {
       chat_id: chatId,
       message_id: cq.message.message_id,
       reply_markup: { inline_keyboard: [] },
     }).catch(() => {});
-    await tgSend(
-      env,
-      `🚀 Publication lancée pour <code>[VID:${escapeHtml(videoId)}]</code>.\nTu recevras le rapport des 4 réseaux dans ~1 minute.`
-    );
+    await tgSend(env, `🚀 Publication lancée pour <code>[VID:${escapeHtml(videoId)}]</code>.`);
   } else if (action === "rej") {
-    await tgApi(env, "answerCallbackQuery", {
-      callback_query_id: cq.id,
-      text: "Vidéo rejetée.",
-    });
+    await tgApi(env, "answerCallbackQuery", { callback_query_id: cq.id, text: "Vidéo rejetée." });
     await triggerAction(env, "reject_video", { video_id: videoId });
     await tgApi(env, "editMessageReplyMarkup", {
       chat_id: chatId,
@@ -389,111 +418,183 @@ async function handleCallback(cq, env) {
     }).catch(() => {});
     await tgSend(env, `🗑️ Rejet en cours pour <code>[VID:${escapeHtml(videoId)}]</code>.`);
   } else if (action === "rev") {
-    await tgApi(env, "answerCallbackQuery", {
-      callback_query_id: cq.id,
-      text: "Envoie ta correction par écrit ou note vocale.",
-    });
+    await tgApi(env, "answerCallbackQuery", { callback_query_id: cq.id, text: "Envoie ta correction par écrit ou note vocale." });
     await tgSend(
       env,
-      `✏️ <b>Modification demandée pour</b> <code>[VID:${escapeHtml(videoId)}]</code>\n\n` +
-        `Réponds à <b>ce message</b> avec :\n` +
-        `• un message texte ✍️, ou\n` +
-        `• une note vocale 🎤\n` +
-        `pour expliquer ce qu'il faut changer.`,
-      {
-        reply_markup: {
-          force_reply: true,
-          selective: true,
-          input_field_placeholder: "Écris ou enregistre ta correction...",
-        },
-      }
+      `✏️ <b>Modification demandée pour</b> <code>[VID:${escapeHtml(videoId)}]</code>\n\nRéponds à <b>ce message</b> avec un texte ✍️ ou une note vocale 🎤.`,
+      { reply_markup: { force_reply: true, selective: true, input_field_placeholder: "Écris ou enregistre ta correction..." } }
     );
   }
 }
 
+function extractAttachments(msg) {
+  const rawText = (msg.text || msg.caption || "").trim();
+  const photos = Array.isArray(msg.photo) ? msg.photo : [];
+  let mediaFileId = photos.length ? photos[photos.length - 1].file_id : "";
+  let rushFileId = msg.video?.file_id || "";
+  let rushSize = Number(msg.video?.file_size || 0);
+
+  if (msg.document) {
+    const mime = String(msg.document.mime_type || "").toLowerCase();
+    if (mime.startsWith("image/") && !mediaFileId) {
+      mediaFileId = msg.document.file_id;
+    } else if (mime.startsWith("video/") && !rushFileId) {
+      rushFileId = msg.document.file_id;
+      rushSize = Number(msg.document.file_size || 0);
+    }
+  }
+  const voiceFileId = msg.voice?.file_id || msg.audio?.file_id || "";
+  const urlMatch = rawText.match(/https?:\/\/[^\s]+/i);
+  const rushUrl = urlMatch ? urlMatch[0] : "";
+  return { rawText, mediaFileId, rushFileId, rushSize, voiceFileId, rushUrl };
+}
+
 async function handleMessage(msg, env) {
   const chatId = msg.chat?.id;
-  if (!isAuthorizedChat(chatId, env)) {
-    return;
-  }
+  if (!isAuthorizedChat(chatId, env)) return;
 
-  const text = (msg.text || "").trim();
+  const att = extractAttachments(msg);
+  const rawText = att.rawText;
 
-  if (text.startsWith("/help") || text.startsWith("/start")) {
-    await tgSend(
-      env,
-      `🤖 <b>Actu Tech / IA & Cybersécurité — Contrôle Cloud</b>\n\n` +
-        `• <b>Génération auto</b> : 11h00 (Actu) et 17h30 (Concept) UTC+1\n` +
-        `• <code>/new_news [sujet optionnel]</code> — Générer une vidéo d'actualité maintenant\n` +
-        `• <code>/new_concept [sujet optionnel]</code> — Générer une vidéo concept maintenant\n` +
-        `• <code>/status</code> — Vérifier l'état du pipeline cloud\n` +
-        `• <b>Modifier une vidéo</b> : clique sur ✏️ <i>Modifier</i> ou réponds directement (texte ou vocal 🎤) au message de la vidéo.`
-    );
-    return;
-  }
-
-  if (text.startsWith("/status")) {
-    await handleStatus(env);
-    return;
-  }
-
-  if (text.startsWith("/new_news")) {
-    const topic = text.replace(/^\/new_news\s*/i, "").trim();
-    await triggerGenerate(env, "news", topic);
-    await tgSend(
-      env,
-      `🎬 Génération d'une vidéo <b>Actu IA/Tech</b> lancée${topic ? ` sur : <i>${escapeHtml(topic)}</i>` : ""}.\nTu la recevras ici dans ~3–4 minutes.`
-    );
-    return;
-  }
-
-  if (text.startsWith("/new_concept")) {
-    const topic = text.replace(/^\/new_concept\s*/i, "").trim();
-    await triggerGenerate(env, "concept", topic);
-    await tgSend(
-      env,
-      `🧠 Génération d'une vidéo <b>Concept Tech</b> lancée${topic ? ` sur : <i>${escapeHtml(topic)}</i>` : ""}.\nTu la recevras ici dans ~3–4 minutes.`
-    );
-    return;
-  }
-
+  // Reply to an existing [VID:...] takes priority for revisions
   const replyParent = msg.reply_to_message;
   if (replyParent) {
     const sourceText = `${replyParent.text || ""}\n${replyParent.caption || ""}`;
     const match = sourceText.match(/\[VID:([a-zA-Z0-9_-]+)\]/);
     if (match) {
       const videoId = match[1];
-      const feedbackText = (msg.text || msg.caption || "").trim();
-      const voiceFileId = msg.voice?.file_id || msg.audio?.file_id || "";
-
-      if (!feedbackText && !voiceFileId) {
+      if (!rawText && !att.voiceFileId) {
         await tgSend(env, "⚠️ Envoie un message texte ou une note vocale pour modifier la vidéo.");
         return;
       }
-
       await triggerAction(env, "revise_video", {
         video_id: videoId,
-        feedback_text: feedbackText,
-        voice_file_id: voiceFileId,
+        feedback_text: rawText,
+        voice_file_id: att.voiceFileId,
       });
-
-      const kind = voiceFileId ? "🎤 Note vocale" : "✍️ Correction texte";
-      await tgSend(
-        env,
-        `🛠️ ${kind} reçue pour <code>[VID:${escapeHtml(videoId)}]</code>.\n` +
-          `Je retravaille le montage et je te renvoie la nouvelle version ici dans ~3 minutes !`
-      );
+      const kind = att.voiceFileId ? "🎤 Note vocale" : "✍️ Correction texte";
+      await tgSend(env, `🛠️ ${kind} reçue pour <code>[VID:${escapeHtml(videoId)}]</code>.\nJe retravaille la vidéo !`);
+      return;
     }
   }
+
+  if (/^\/(start|menu|help)\b/i.test(rawText) || rawText === "🎬 Menu Formats") {
+    await clearWizardState(env, chatId);
+    await sendMainMenu(env);
+    return;
+  }
+
+  if (/^\/status\b/i.test(rawText) || rawText === "📊 Statut") {
+    await handleStatus(env);
+    return;
+  }
+
+  if (/^\/cancel\b/i.test(rawText) || rawText === "❌ Annuler") {
+    await clearWizardState(env, chatId);
+    await tgSend(env, "❌ Demande annulée. Appuie sur <b>🎬 Menu Formats</b> quand tu es prêt.");
+    return;
+  }
+
+  // Check Telegram 20 MB Bot API file size limit for uploaded videos
+  if (att.rushFileId && att.rushSize > 20 * 1024 * 1024) {
+    await tgSend(
+      env,
+      "⚠️ Cette vidéo dépasse <b>20 Mo</b> (limite de l'API Bot Telegram).\n" +
+        "Compresse-la un peu ou envoie-moi un <b>lien Google Drive public</b> ici !"
+    );
+    return;
+  }
+
+  // Direct slash commands (/news, /concept, /chibi, /story3d, /pop, /docu, /saas, /montage)
+  const cmdMatch = rawText.match(/^\/(new_news|news|new_concept|concept|chibi|story3d|pop|docu|saas|montage)\b(.*)$/is);
+  if (cmdMatch) {
+    let mode = cmdMatch[1].toLowerCase();
+    if (mode === "new_news") mode = "news";
+    if (mode === "new_concept") mode = "concept";
+    const arg = (cmdMatch[2] || "").trim();
+
+    if (mode === "montage") {
+      if (!att.rushFileId && !att.rushUrl) {
+        await startModeWizard(env, chatId, "montage", { topic: arg });
+        return;
+      }
+      await launchAndConfirm(env, chatId, {
+        mode: "montage",
+        topic: arg.replace(att.rushUrl, "").trim(),
+        rush_file_id: att.rushFileId,
+        rush_url: att.rushUrl,
+        aspect: "9:16",
+      });
+      return;
+    }
+
+    if (!arg && !att.voiceFileId && !att.mediaFileId && mode !== "news") {
+      await startModeWizard(env, chatId, mode);
+      return;
+    }
+    await launchAndConfirm(env, chatId, {
+      mode,
+      topic: arg.toLowerCase() === "auto" ? "" : arg,
+      media_file_id: att.mediaFileId,
+      voice_file_id: att.voiceFileId,
+      aspect: mode === "saas" ? "16:9" : "9:16",
+    });
+    return;
+  }
+
+  // Stateful wizard flow
+  const wiz = await getWizardState(env, chatId);
+  if (wiz && wiz.mode) {
+    if (att.mediaFileId) wiz.media_file_id = att.mediaFileId;
+    if (att.rushFileId) wiz.rush_file_id = att.rushFileId;
+    if (att.rushUrl && wiz.mode === "montage") wiz.rush_url = att.rushUrl;
+    if (att.voiceFileId) wiz.voice_file_id = att.voiceFileId;
+    if (rawText) {
+      const cleaned = wiz.mode === "montage" && att.rushUrl ? rawText.replace(att.rushUrl, "").trim() : rawText;
+      if (cleaned) {
+        wiz.topic = wiz.topic ? `${wiz.topic} ${cleaned}`.trim() : cleaned;
+      }
+    }
+
+    if (wiz.mode === "montage") {
+      if (!wiz.rush_file_id && !wiz.rush_url) {
+        await setWizardState(env, chatId, wiz);
+        await tgSend(
+          env,
+          "📝 Consignes bien notées !\nEnvoie-moi maintenant ta <b>vidéo brute (rush)</b> (≤ 20 Mo ou lien Google Drive).",
+          { reply_markup: buildWizardPromptKeyboard("montage", wiz.aspect) }
+        );
+        return;
+      }
+      await launchAndConfirm(env, chatId, wiz);
+      return;
+    }
+
+    // Other 7 formats: if user sent ONLY a photo so far, save it and ask for topic/voice
+    if (!wiz.topic && !wiz.voice_file_id && wiz.media_file_id) {
+      await setWizardState(env, chatId, wiz);
+      await tgSend(
+        env,
+        "📸 Image / logo bien reçu !\nÉcris-moi maintenant le sujet / message de la vidéo (ou envoie une note vocale 🎤, ou clique sur ⚡ <b>Sujet auto</b>).",
+        { reply_markup: buildWizardPromptKeyboard(wiz.mode, wiz.aspect) }
+      );
+      return;
+    }
+
+    if (wiz.topic.toLowerCase() === "auto") wiz.topic = "";
+    await launchAndConfirm(env, chatId, wiz);
+    return;
+  }
+
+  // Fallback when user sends random text or video outside any active menu session
+  await sendMainMenu(env);
 }
 
 async function handleAiImage(request, env) {
   if (request.method !== "POST") {
     return new Response("Method Not Allowed", { status: 405 });
   }
-  const expected = String(
-    env.IMAGE_API_SECRET || env.RUNNER_API_SECRET || env.TELEGRAM_WEBHOOK_SECRET || ""
-  ).trim();
+  const expected = String(env.IMAGE_API_SECRET || env.RUNNER_API_SECRET || env.TELEGRAM_WEBHOOK_SECRET || "").trim();
   const auth = request.headers.get("Authorization") || "";
   const token = auth.startsWith("Bearer ") ? auth.slice(7).trim() : "";
   if (!expected || token !== expected) {

@@ -6,6 +6,7 @@ fonts/
 *.mp4
 *.wav
 *.png
+!assets/chibi/*.png
 *.jpg
 *.ogg
 

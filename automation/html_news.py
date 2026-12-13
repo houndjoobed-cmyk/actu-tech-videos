@@ -12,7 +12,7 @@ from PIL import Image
 
 from automation.qa_gate import pick_emphasis_word
 from automation.schema import SceneSpec, VideoStoryboard
-from automation.style_news import (
+from automation.html_utils import (
     _prepare_news_media,
     _safe_float,
     _smart_truncate,

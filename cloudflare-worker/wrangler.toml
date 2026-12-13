@@ -8,6 +8,10 @@ crons = ["0 10 * * *", "30 16 * * *"]
 [ai]
 binding = "AI"
 
+[[kv_namespaces]]
+binding = "BOT_STATE"
+id = "0930dd74848f40898558a14d33a10a58"
+
 [vars]
 GITHUB_REPO = "houndjoobed-cmyk/actu-tech-videos"
 GITHUB_BRANCH = "main"

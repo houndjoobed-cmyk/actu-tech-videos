@@ -14,7 +14,7 @@ from google import genai
 from google.genai import types
 from pydantic import ValidationError
 
-from automation.schema import VideoStoryboard, build_outro_scene
+from automation.schema import VideoMode, VideoStoryboard, build_outro_scene
 
 DEFAULT_MODEL = os.environ.get("GEMINI_MODEL", "").strip() or "gemini-4-hydrogen"
 
@@ -348,7 +348,7 @@ def _research_latest_news(
 
 
 def pick_topic(
-    mode: Literal["news", "concept"],
+    mode: VideoMode,
     topics_cfg: dict[str, Any],
     history: dict[str, Any],
     topic_override: str | None = None,
@@ -439,7 +439,7 @@ def _sanitize_payload_spelling(obj: Any) -> Any:
                 ):
                     sc["display"] = tts
                 elif disp:
-                    sc["tts"] = disp
+                    sc["tts"] = disp.replace("{", "").replace("}", "").replace("[", "").replace("]", "")
                 if cleaned.get("mode") == "concept" and sc.get("type") != "outro":
                     tl = sc.get("title_lines")
                     if isinstance(tl, list):
@@ -456,10 +456,12 @@ def _generate_json_with_retry(
     client: genai.Client,
     prompt: str,
     video_id: str,
-    mode: Literal["news", "concept"],
+    mode: VideoMode,
     topic_hint: str,
     brand: dict[str, Any],
     enforce_brand_outro: bool = True,
+    aspect_ratio: Literal["9:16", "16:9"] = "9:16",
+    context_assets: dict[str, Any] | None = None,
 ) -> VideoStoryboard:
     now_iso = dt.datetime.now(dt.timezone.utc).isoformat()
     last_error = ""
@@ -480,11 +482,14 @@ def _generate_json_with_retry(
             payload.setdefault("mode", mode)
             payload = _sanitize_payload_spelling(payload)
             payload.setdefault("video_id", video_id)
+            payload.setdefault("aspect_ratio", aspect_ratio)
+            if context_assets:
+                payload["context_assets"] = context_assets
             payload.setdefault("topic", topic_hint or payload.get("social", {}).get("title", "Tech"))
             payload.setdefault("version", 1)
             payload.setdefault("created_at", now_iso)
             sb = VideoStoryboard.model_validate(payload)
-            if enforce_brand_outro:
+            if enforce_brand_outro and mode in ("news", "concept", "pop"):
                 sb.scenes[-1] = build_outro_scene(sb.scenes[-1].id, brand, mode=mode)
             return sb
         except (json.JSONDecodeError, ValidationError, ValueError) as exc:
@@ -498,19 +503,33 @@ def _generate_json_with_retry(
 
 
 def generate_storyboard(
-    mode: Literal["news", "concept"],
+    mode: VideoMode,
     brand: dict[str, Any],
     topics_cfg: dict[str, Any],
     history: dict[str, Any],
     topic_override: str | None = None,
+    context_assets: dict[str, Any] | None = None,
 ) -> tuple[VideoStoryboard, str | None]:
-    """Generate a complete, validated storyboard for either 'news' or 'concept' mode."""
+    """Generate a complete, validated storyboard for any of the 8 supported video modes."""
+    ctx = dict(context_assets or {})
+    if mode == "montage":
+        rush_str = str(ctx.get("rush_local_path") or "").strip()
+        if not rush_str or not pathlib.Path(rush_str).is_file():
+            raise ValueError("Le format 'montage' nécessite une vidéo brute (rush_file_id ou rush_url).")
+        from automation.pipeline_montage import analyze_rush_with_gemini
+
+        return analyze_rush_with_gemini(pathlib.Path(rush_str), topic_override or "", brand, context_assets=ctx), None
+
     client = _get_client()
     now = dt.datetime.now(dt.timezone.utc)
     video_id = now.strftime("%Y%m%d-%H%M%S") + f"-{mode[:3]}"
 
     selected_topic, topic_id = pick_topic(mode, topics_cfg, history, topic_override)
     recent = _recent_topics_summary(history)
+    aspect_ratio: Literal["9:16", "16:9"] = (
+        "16:9" if (ctx.get("aspect_ratio") == "16:9" or (mode == "saas" and ctx.get("aspect_ratio") != "9:16")) else "9:16"
+    )
+    enforce_outro = mode in ("news", "concept", "pop")
 
     sources: list[str] = []
     if mode == "news":
@@ -538,16 +557,60 @@ def generate_storyboard(
             "N'invente aucun chiffre qui ne figure pas dans le dossier ci-dessus.\n"
             "CONSIGNES SPÉCIFIQUES AU FORMAT DOCUMENTAIRE (`news`) :\n"
             "- Adopte le VOUVOIEMENT (`vous`, `votre`, `vos`) de façon cohérente dans toute la vidéo (y compris l'outro).\n"
-            "- Écris toute la narration comme UN SEUL RÉCIT ORAL FLUIDE ET RYTHMÉ (phrases courtes et percutantes de 8 à 16 mots, enchaînées naturellement : 'En 48 heures…', 'Concrètement…', 'Le vrai problème…', 'Face à cette menace…', sans jamais répéter deux fois la même ouverture).\n"
-            "- Raconte une histoire captivante (7 à 9 scènes, ~140 à 175 mots, ~52 à 65 secondes) avec un hook narratif fort (ex: 'Et si...', 'En 48 heures...').\n"
-            "- Dans `data` de chaque scène visuelle (`hook`, `callout`, `cards4`, `big_stat`, `levels`, `versus`), ajoute `image_prompt` : un prompt visuel court en ANGLAIS décrivant une illustration/photo documentaire réaliste (terminer par ', dramatic lighting, editorial documentary photography, no text').\n"
-            "- Sur `limitation` et `checklist`, donne TOUJOURS 2 ou 3 lignes DISTINCTES et CONCISES (<= 55 caractères chacune) dans `rows` (jamais deux fois le même texte !).\n"
-            "- Sur `hook`, ajoute dans `data` : `emphasis_word` (1 seul mot fort porteur de sens en français pour le grand titre rouge italique, ex: 'piraté', 'faille', 'urgence' — JAMAIS un mot-outil comme 'ne', 'le', 'la', 'de', 'un', et NE RÉPÈTE PAS un mot déjà présent dans `title_lines` !).\n"
-            "- Sur `callout`, fournis TOUJOURS `line1` et `line2` (2 conseils courts <= 38 caractères chacun, JAMAIS la phrase complète).\n"
-            "- Sur `limitation` ou `checklist`, ajoute dans `data` : `stamp_text` (tampon rouge court en MAJUSCULES : 'CRITIQUE', 'COMPROMIS', 'EXPLOITÉ' ou 'PATCHÉ').\n"
-            "- Sur `big_stat` ou `cards4`, ajoute `year_or_tag` (ex: '2026', '48H', 'CVE-2026')."
+            "- Écris toute la narration comme UN SEUL RÉCIT ORAL FLUIDE ET RYTHMÉ (phrases courtes et percutantes de 8 à 16 mots).\n"
+            "- Raconte une histoire captivante (7 à 9 scènes, ~140 à 175 mots) avec `image_prompt` en ANGLAIS sur chaque scène visuelle.\n"
+            "- Sur `hook` et `callout`, ajoute `emphasis_word` (1 seul mot fort porteur de sens en français).\n"
+            "- Sur `limitation` ou `checklist`, ajoute `stamp_text` ('CRITIQUE', 'COMPROMIS', 'EXPLOITÉ' ou 'PATCHÉ')."
         )
         topic_label = selected_topic or "Actualité IA & Tech du jour"
+    elif mode == "chibi":
+        topic_label = selected_topic or "Outil open source indispensable pour gagner du temps avec l'IA"
+        context_block = (
+            f"MODE : TUTO OUTIL / SCRIPT STYLE @GREGOIRE.LA (BLUEPRINT + AVATAR CHIBI + PILULES INDIGO)\n"
+            f"Sujet / Outil demandé : « {topic_label} ».\n"
+            "CONSIGNES STRICTES POUR `chibi` (EXACTEMENT 8 SCÈNES : s01..s08) :\n"
+            "- Tutoiement dynamique, phrases orales rapides et concrètes (8 à 20 mots par scène).\n"
+            "- DANS `display`, encadre 1 à 2 mots ou expressions clés par scène avec des accolades `{...}` (ex: `{gratuit}`, `{open source}`, `{50 dossiers}`, `{DOC}`) pour faire popper les badges indigo !\n"
+            "- Types obligatoires dans l'ordre : `s01`: `hook` (avec `hook_question`, `badge_text`, `left_title`, `left_sub`, `right_title`, `right_lines`, `old_value`, `new_value`, `counter_label`), `s02`: `cards4` (3 items + `targets`), `s03`: `limitation` (`struck_label`, `before_title`, `processor_label`, `processor_sub`, `after_title`, `badge_text`), `s04`: `window` (`url` GitHub/site si pertinent, `repo_title`, `badge_text`, `rail_step: 1`), `s05`: `terminal` (`command`, `output`, `chips`, `rail_step: 2`), `s06`: `big_stat` (`table_title`, `left_title`, `left_value`, `left_sub`, `right_title`, `right_value`, `right_sub`, `rail_step: 2`), `s07`: `grid` (`code_lines`, `badge_text`, `rail_step: 3`), `s08`: `outro` (`cta_keyword`, `dm1`, `dm2`).\n"
+            "- Dans `s01.data.rail_labels`, mets 3 labels très courts (ex: [\"l'outil\", \"la démo\", \"ton script\"])."
+        )
+    elif mode == "story3d":
+        topic_label = selected_topic or "Que se passe-t-il si tu débranches Internet pendant 24 heures ?"
+        context_block = (
+            f"MODE : HISTOIRE 3D CUTAWAY STYLE ZACK D FILMS ('QUE SE PASSE-T-IL SI...')\n"
+            f"Histoire / Phénomène demandé : « {topic_label} ».\n"
+            "CONSIGNES POUR `story3d` (8 à 10 scènes `shot`, dernière scène `outro`) :\n"
+            "- Ton calme, factuel, hypnotique et progressif (phrases directes de 10 à 18 mots).\n"
+            "- Sur CHAQUE scène (`s01..sNN`), renseigne `data.visual_prompt` en ANGLAIS décrivant précisément une scène 3D cutaway style Pixar/Blender (avec le même personnage/objet fil rouge et une coupe anatomique ou mécanique claire, sans texte dans l'image).\n"
+            "- Utilise `type: \"shot\"` sur les scènes 1 à N-1 et `type: \"outro\"` sur la dernière scène avec le twist final ou la morale."
+        )
+    elif mode == "pop":
+        topic_label = selected_topic or "Comment fonctionnent les Agents IA en 4 étapes simples"
+        context_block = (
+            f"MODE : EXPLICATIF POP NÉO-BRUTALISTE + MASCOTTE (COULEURS VIVES, GROS CONTOURS NOIRS)\n"
+            f"Sujet à vulgariser : « {topic_label} ».\n"
+            "CONSIGNES POUR `pop` (7 à 9 scènes : `hook`, puis `cards4`/`levels`/`checklist`/`big_stat`/`versus`/`limitation`/`callout`, fini par `outro`) :\n"
+            "- Tutoiement fun et punchy. Renseigne `mascot_expr` ('wink'|'happy'|'smug'|'worry') sur `hook` et `callout`."
+        )
+    elif mode == "docu":
+        topic_label = selected_topic or "Comment une petite équipe a bâti une infrastructure mondiale en 5 ans"
+        context_block = (
+            f"MODE : DOCUMENTAIRE ÉDITORIAL INSTITUTIONNEL (NOIR / ROUGE / CRÈME / JAUNE / VERT FORÊT)\n"
+            f"Sujet documentaire : « {topic_label} ».\n"
+            "CONSIGNES POUR `docu` (7 à 9 scènes) :\n"
+            "- Vouvoiement journalistique sérieux et rythmé.\n"
+            "- DANS `display`, encadre 1 à 2 mots-clés forts par scène entre crochets `[...]` pour les surligner en boîte jaune dans les sous-titres !\n"
+            "- Inclus obligatoirement une scène `type: \"chapters\"` (avec 4 items dans `data.items` pour l'écran À VENIR 1/4→4/4), une scène `type: \"rewind\"` (`data.from_year`, `data.to_year` pour ◀◀ RETOUR EN ARRIÈRE), `big_stat`, `cards4`, et termine sur `type: \"outro\"` (`data.poster_title: \"DOCUMENTAIRE\"`).\n"
+            "- Ajoute `data.image_prompt` en anglais sur les scènes illustrées."
+        )
+    elif mode == "saas":
+        topic_label = selected_topic or "Automatisez vos rapports clients en 1 clic grâce à votre assistant IA"
+        context_block = (
+            f"MODE : MOTION DESIGN PRODUIT / SAAS STYLE APPLE & LINEAR (DARK GLASS + COBALT + DAYLIGHT)\n"
+            f"Produit / Service à présenter : « {topic_label} ».\n"
+            "CONSIGNES POUR `saas` (6 à 8 scènes) :\n"
+            "- Démarre par `type: \"hook\"`, inclus obligatoirement une scène `type: \"toggle\"` (avec `data.off_label` et `data.on_label` pour l'interrupteur iOS Avant/Après), des scènes `cards4` / `big_stat`, et termine sur `type: \"outro\"` avec `data.cta`."
+        )
     else:
         if not selected_topic:
             excluded = "\n".join(recent)
@@ -558,24 +621,15 @@ def generate_storyboard(
         context_block = (
             f"MODE : EXPLICATION D'UN CONCEPT CLÉ INFORMATIQUE / IA / CYBER (STYLE APPLE UI / ÉDITORIAL)\n"
             f"Sujet à expliquer clairement à un public francophone curieux de tech : « {selected_topic} ».\n"
-            "Donne une définition limpide, des cas d'usage concrets, le fonctionnement étape par étape, "
-            "une limite ou erreur fréquente, et un conseil pratique.\n"
             "CONSIGNES SPÉCIFIQUES AU FORMAT EXPLICATIF (`concept`) :\n"
-            "- Adopte le TUTOIEMENT (`tu`, `ton`, `tes`) de façon cohérente dans toute la vidéo.\n"
-            "- Écris toute l'explication comme UNE SEULE PAROLE ORALE NATURELLE ET RYTHMÉE (phrases courtes de 8 à 16 mots, avec de vraies transitions orales entre scènes : 'Premièrement…', 'Concrètement, ça veut dire quoi ?', 'Par exemple…', 'Mais attention…', 'Pour bien démarrer…', sans jamais répéter le même début de phrase).\n"
-            "- Structure en 3 chapitres clairs (7 à 9 scènes, ~140 à 175 mots, ~52 à 65 secondes) en mettant dans `data.chapter` de chaque scène (y compris `s01` !) l'un de ces labels : '1 C\\'est quoi ?', '2 Comment ça marche', '3 En pratique'.\n"
-            "- `data.brand_logo` : remplis UNIQUEMENT si le sujet porte explicitement sur cette marque/outil précis (ex: 'github', 'docker', 'claude'). Pour un concept général (Zero Trust, API REST, Chiffrement...), laisse `brand_logo: \"\"` et renseigne plutôt `data.icon` (`shield`, `lock`, `cpu`, `globe`, `layers`).\n"
-            "- Sur `cards4`/`levels`, indique un vrai slug d'icône Lucide sur chaque item (`shield`, `lock`, `cloud`, `database`, `code`, `git`, `docker`, `rocket`, `cpu`, `terminal`, `zap`, `bug`, `layers`, `globe`).\n"
-            "- Sur `ranking_bars`, mets TOUJOURS `rows` avec 3 ou 4 barres comparatives ; n'utilise de `%` que s'ils sont réels et cités à l'oral, sinon indique des niveaux qualitatifs (`\"Élevé\"`, `\"Très élevé\"`, `\"Maximal\"`) avec `fraction` entre 0.3 et 1.0.\n"
-            "- Sur `limitation`, fournis TOUJOURS `good_label` et `bad_label` en phrases courtes de 3 à 6 mots (ex: 'Sécurité renforcée' vs 'Mise en place complexe'), plus `good_value` et `bad_value`.\n"
-            "- Sur `callout`, fournis TOUJOURS `line1` et `line2` (2 conseils courts <= 38 caractères).\n"
-            "- Sur les scènes `checklist`, ajoute `data.search_query` EN FRANÇAIS uniquement, de 3 à 5 mots courts (<= 34 caractères, sans jamais couper avec '...'), ex: 'Validation Pull Request GitHub'.\n"
-            "- INTERDIT d'utiliser la couleur `'white'` dans `title_lines` (le fond est crème clair : utilise uniquement `'ink'` et `'red'`)."
+            "- Adopte le TUTOIEMENT (`tu`, `ton`, `tes`) et structure en 3 chapitres (`1 C'est quoi ?`, `2 Comment ça marche`, `3 En pratique`) dans `data.chapter`.\n"
+            "- Sur `cards4`/`levels`, indique un vrai slug d'icône Lucide sur chaque item.\n"
+            "- INTERDIT d'utiliser la couleur `'white'` dans `title_lines`."
         )
         topic_label = selected_topic
 
     prompt = f"""Tu es le scénariste et directeur artistique de la chaîne « {brand['brand_name']} ».
-Crée un storyboard JSON complet pour une vidéo verticale courte (TikTok / Reels / YouTube Shorts) en français.
+Crée un storyboard JSON complet pour une vidéo courte en français ({aspect_ratio}).
 
 {context_block}
 
@@ -587,13 +641,14 @@ FORMAT JSON EXACT ATTENDU :
 {{
   "video_id": "{video_id}",
   "mode": "{mode}",
+  "aspect_ratio": "{aspect_ratio}",
   "topic": "Sujet court en 4 à 10 mots",
   "version": 1,
   "created_at": "{now.isoformat()}",
   "social": {{
     "title": "Titre accrocheur <= 80 caractères (inclure #Shorts à la fin)",
     "caption": "Description engageante en français (2-3 phrases + question pour commentaires)",
-    "hashtags": ["#IA", "#Tech", "#Cybersecurite", "#ActuTech", "#Informatique"],
+    "hashtags": ["#IA", "#Tech", "#Astuce", "#Shorts"],
     "sources": {json.dumps(sources, ensure_ascii=False)}
   }},
   "scenes": [
@@ -610,11 +665,8 @@ FORMAT JSON EXACT ATTENDU :
 }}
 
 RÈGLES DE QUALITÉ FINALES :
-- s01 DOIT être de type "hook".
-- Au moins 1 scène DOIT être de type "limitation" (pour garder un ton honnête et crédible).
-- La DERNIÈRE scène DOIT être de type "outro".
-- Varie les types visuels (cards4, levels, checklist, big_stat / versus / ranking_bars, callout) pour garder le rythme dynamique.
-- Aucun texte tronqué : garde les titres et labels de cartes courts et percutants.
+- Respecte STRICTEMENT le mode `{mode}` et les types de scènes demandés ci-dessus.
+- Aucun texte tronqué : garde les titres et labels courts et percutants.
 """
 
     sb = _generate_json_with_retry(
@@ -624,7 +676,9 @@ RÈGLES DE QUALITÉ FINALES :
         mode=mode,
         topic_hint=topic_label[:200],
         brand=brand,
-        enforce_brand_outro=True,
+        enforce_brand_outro=enforce_outro,
+        aspect_ratio=aspect_ratio,
+        context_assets=ctx,
     )
     if sources and not sb.social.sources:
         sb.social.sources = sources
@@ -713,7 +767,9 @@ CONSIGNES :
         mode=storyboard.mode,
         topic_hint=storyboard.topic,
         brand=brand,
-        enforce_brand_outro=not touches_outro,
+        enforce_brand_outro=(not touches_outro and storyboard.mode in ("news", "concept", "pop")),
+        aspect_ratio=storyboard.aspect_ratio,
+        context_assets=storyboard.context_assets,
     )
     updated.video_id = storyboard.video_id
     updated.version = target_version

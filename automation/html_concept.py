@@ -9,7 +9,7 @@ from typing import Any
 
 from automation.media_assets import fetch_brand_logo, fetch_ui_icon
 from automation.schema import SceneSpec, VideoStoryboard
-from automation.style_concept import (
+from automation.html_utils import (
     BLUE_HEX,
     MUTED_HEX,
     SAGE_HEX,

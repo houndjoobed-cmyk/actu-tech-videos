@@ -163,6 +163,14 @@ def audit_storyboard_rules(storyboard: VideoStoryboard, brand: dict[str, Any]) -
     warnings: list[str] = []
     blocking: list[str] = []
 
+    if storyboard.mode == "montage":
+        return {
+            "passed": True,
+            "auto_fixed": [],
+            "warnings": [],
+            "blocking": [],
+        }
+
     use_formal = detect_formal_tone(storyboard)
     full_video_text = (
         f"{storyboard.topic} "
@@ -180,6 +188,12 @@ def audit_storyboard_rules(storyboard: VideoStoryboard, brand: dict[str, Any]) -
 
     for sc in storyboard.scenes:
         title_str = " ".join(seg[0] for row in sc.title_lines for seg in row).strip()
+
+        # Keep TTS free of visual markup tokens ({pill} for chibi, [highlight] for docu)
+        clean_tts = sc.tts.replace("{", "").replace("}", "").replace("[", "").replace("]", "")
+        if clean_tts != sc.tts:
+            sc.tts = clean_tts
+            auto_fixed.append(f"{sc.id}: balises visuelles nettoyées dans tts")
 
         # 0b. Clear off-topic brand_logo when the brand is never discussed in topic/script
         exp_brand = str(sc.data.get("brand_logo") or "").strip().lower()
@@ -310,14 +324,15 @@ def audit_storyboard_rules(storyboard: VideoStoryboard, brand: dict[str, Any]) -
             if ("QUATRE" in title_str.upper() or re.search(r"\b4\b", title_str)) and len(items) < 4:
                 warnings.append(f"{sc.id}: titre mentionne 4 faits mais items={len(items)}")
 
-    # 7. Outro tone alignment (tu vs vous)
-    outro = storyboard.scenes[-1]
-    outro_is_formal = "abonnez-vous" in outro.display.lower()
-    if outro_is_formal != use_formal:
-        storyboard.scenes[-1] = build_outro_scene(outro.id, brand, mode=storyboard.mode, formal=use_formal)
-        auto_fixed.append(
-            f"{outro.id}: outro harmonisé ({'vouvoiement' if use_formal else 'tutoiement'})"
-        )
+    # 7. Outro tone alignment (tu vs vous) only on standardized brand-outro formats
+    if storyboard.mode in ("news", "concept", "pop"):
+        outro = storyboard.scenes[-1]
+        outro_is_formal = "abonnez-vous" in outro.display.lower()
+        if outro_is_formal != use_formal:
+            storyboard.scenes[-1] = build_outro_scene(outro.id, brand, mode=storyboard.mode, formal=use_formal)
+            auto_fixed.append(
+                f"{outro.id}: outro harmonisé ({'vouvoiement' if use_formal else 'tutoiement'})"
+            )
 
     return {
         "passed": len(blocking) == 0,
@@ -331,6 +346,7 @@ def audit_media_metrics(
     mp4_path: pathlib.Path,
     render_stats: dict[str, Any],
     ffmpeg_bin: str,
+    mode: str = "news",
 ) -> dict[str, Any]:
     """Verify rendered MP4 technical metrics (duration, file size, loudness)."""
     warnings: list[str] = []
@@ -338,8 +354,9 @@ def audit_media_metrics(
 
     dur = float(render_stats.get("duration_sec") or 0.0)
     size_mb = float(render_stats.get("size_mb") or 0.0)
-    if dur < 35.0:
-        blocking.append(f"Durée trop courte ({dur}s < 35s)")
+    min_dur = 12.0 if mode in ("chibi", "story3d", "saas", "montage") else 28.0
+    if dur < min_dur:
+        blocking.append(f"Durée trop courte ({dur}s < {min_dur:.0f}s)")
     elif dur > 82.0:
         warnings.append(f"Vidéo longue ({dur}s > 82s)")
 
