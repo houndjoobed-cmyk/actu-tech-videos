@@ -650,6 +650,39 @@
         "mean_volume_db": -17.3
       },
       "last_feedback": "Il faut revoir l’animation au niveau où tu montrais la capture d’écran de github et aussi la capture n’est pa en bien sortie"
+    },
+    {
+      "video_id": "20261214-100138-new",
+      "mode": "news",
+      "topic": "Failles critiques et backdoor Vite ciblant Claude Code",
+      "title": "Une faille critique Vite exploitée pour cibler Claude Code ! #Shorts",
+      "version": 1,
+      "status": "pending_approval",
+      "created_at": "2026-12-14T10:01:38.044632+00:00",
+      "updated_at": "2026-12-14T10:10:09.053572+00:00",
+      "stats": {
+        "duration_sec": 27.83,
+        "size_mb": 2.36,
+        "frames": 834,
+        "elapsed_sec": 41.7,
+        "tts_engine": "edge-tts (fr-FR-HenriNeural)",
+        "render_engine": "html-gsap-news",
+        "qa_sheet_path": "/home/circleci/project/output/qa_sheet.jpg"
+      },
+      "qa": {
+        "passed": false,
+        "score": 10,
+        "auto_retried": true,
+        "auto_fixed": [
+          "s01: emphasis_word '(vide)' → 'critique'",
+          "s05: emphasis_word '(vide)' → 'requise'"
+        ],
+        "blocking": [
+          "Durée trop courte (27.83s < 28s)"
+        ],
+        "warnings": [],
+        "mean_volume_db": -17.3
+      }
     }
   ]
 }
