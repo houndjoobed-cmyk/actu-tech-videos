@@ -667,7 +667,7 @@ async function callGeminiBrain(env, systemPrompt, history, userTurn) {
   const apiKey = String(env.GEMINI_API_KEY || "").trim();
   if (!apiKey) return null;
 
-  const models = [String(env.GEMINI_MODEL || "").trim() || "gemini-4-hydrogen", "gemini-2.5-flash"];
+  const models = [String(env.GEMINI_MODEL || "").trim() || "gemini-4-hydrogen", "gemini-3.5-flash-lite"];
   const contents = [];
   for (const h of history) {
     contents.push({
@@ -696,7 +696,12 @@ async function callGeminiBrain(env, systemPrompt, history, userTurn) {
       );
       if (!resp.ok) continue;
       const data = await resp.json();
-      const text = data?.candidates?.[0]?.content?.parts?.[0]?.text || "";
+      const parts = data?.candidates?.[0]?.content?.parts || [];
+      const text = parts
+        .filter((p) => p?.text && !p.thought)
+        .map((p) => p.text)
+        .join("")
+        .trim();
       if (text) return extractJsonObject(text);
     } catch {
       // try next model
