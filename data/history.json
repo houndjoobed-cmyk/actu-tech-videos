@@ -790,29 +790,29 @@
       "mode": "concept",
       "topic": "C'est quoi le RAG pour connecter une IA à tes documents",
       "title": "C'est quoi le RAG pour connecter l'IA à tes documents ? #Shorts",
-      "version": 3,
+      "version": 4,
       "status": "pending_approval",
       "created_at": "2026-12-14T17:00:00.000000+00:00",
-      "updated_at": "2026-12-14T17:31:25.858954+00:00",
+      "updated_at": "2026-12-14T19:33:19.459939+00:00",
       "topic_id": "rag-ai",
       "stats": {
         "duration_sec": 30.07,
-        "size_mb": 1.92,
+        "size_mb": 1.93,
         "frames": 902,
-        "elapsed_sec": 50.2,
+        "elapsed_sec": 43.8,
         "tts_engine": "edge-tts (fr-FR-RemyMultilingualNeural)",
         "render_engine": "html-gsap-concept",
         "qa_sheet_path": "output/qa_sheet.jpg"
       },
       "qa": {
         "passed": true,
-        "score": 10,
-        "auto_retried": false,
-        "auto_fixed": [
-          "s04: search_query anglais/vide '' → 'POURQUOI ÇA MARCHE'"
-        ],
+        "score": 9,
+        "auto_retried": true,
+        "auto_fixed": [],
         "blocking": [],
-        "warnings": [],
+        "warnings": [
+          "Les pilules de kicker affichent une numérotation doublée et une majuscule sur l'apostrophe dans certaines scènes (ex. « 2 1 C'Est Quoi ? », « 2 2 Comment Ça Marche », « 3 3 En Pratique »), sans impact bloquant sur la lisibilité."
+        ],
         "mean_volume_db": -17.3
       },
       "publish_results": {
@@ -835,7 +835,7 @@
           "id": "v_inbox_file~v2.7719207133002319894"
         }
       },
-      "last_feedback": "Tu as parlé de Claude et de chatgpt mais c’est seulement le logo de Claude que j’ai vu sur la première scène. S"
+      "last_feedback": "Sur la première scène tu parles de chatgpt et de Claude mais je ne voie que le logo de Anthropic corrige ça."
     }
   ]
 }
