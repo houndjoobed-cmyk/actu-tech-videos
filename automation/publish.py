@@ -359,11 +359,21 @@ def publish_tiktok(video_path: pathlib.Path, storyboard: VideoStoryboard) -> dic
         }
 
     init_resp = requests.post(endpoint, headers=headers, json=payload, timeout=30)
+    try:
+        init_json = init_resp.json()
+    except Exception:
+        init_json = {}
+    err = init_json.get("error", {}) if isinstance(init_json, dict) else {}
+    err_code = str(err.get("code") or "")
+    if err_code and err_code != "ok":
+        err_msg = str(err.get("message") or "")
+        if err_code == "unaudited_client_can_only_post_to_private_accounts":
+            raise RuntimeError(
+                "TikTok Sandbox Direct Post exige que le compte TikTok lui-même soit en mode Privé "
+                "(Paramètres → Confidentialité → Compte privé) tant que l'app n'est pas auditée."
+            )
+        raise RuntimeError(f"TikTok init error ({err_code}): {err_msg}")
     init_resp.raise_for_status()
-    init_json = init_resp.json()
-    err = init_json.get("error", {})
-    if err.get("code") and err.get("code") != "ok":
-        raise RuntimeError(f"TikTok init error: {err}")
 
     data = init_json["data"]
     upload_url = data["upload_url"]
