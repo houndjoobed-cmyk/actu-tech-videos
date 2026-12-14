@@ -836,6 +836,37 @@
         }
       },
       "last_feedback": "Sur la première scène tu parles de chatgpt et de Claude mais je ne voie que le logo de Anthropic corrige ça."
+    },
+    {
+      "video_id": "20261214-adobe-free-chi",
+      "mode": "chibi",
+      "topic": "Remplacer la suite Adobe gratuitement",
+      "title": "Remplacer la suite Adobe gratuitement ! #Shorts",
+      "version": 1,
+      "status": "pending_approval",
+      "created_at": "2026-12-14T21:34:34.767242+00:00",
+      "updated_at": "2026-12-14T21:36:11.252576+00:00",
+      "stats": {
+        "duration_sec": 28.3,
+        "size_mb": 3.34,
+        "frames": 849,
+        "elapsed_sec": 64.2,
+        "tts_engine": "edge-tts (fr-FR-RemyMultilingualNeural)",
+        "render_engine": "html-gsap-chibi",
+        "qa_sheet_path": "/home/circleci/project/output/qa_sheet.jpg"
+      },
+      "qa": {
+        "passed": true,
+        "score": 10,
+        "auto_retried": false,
+        "auto_fixed": [],
+        "blocking": [],
+        "warnings": [
+          "La planche respecte parfaitement la charte graphique et le manifeste.",
+          "Les scènes 'window' (s04, s05) affichent correctement le second outil mentionné dans le script, ce qui est conforme aux conventions de capture fixe."
+        ],
+        "mean_volume_db": -17.3
+      }
     }
   ]
 }
