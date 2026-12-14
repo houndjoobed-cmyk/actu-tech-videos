@@ -230,6 +230,7 @@ def _notify_worker_last_video(storyboard: VideoStoryboard) -> None:
     token = _worker_bearer()
     if not token:
         return
+    ctx = storyboard.context_assets or {}
     try:
         requests.post(
             f"{_brief_api_url()}/last-video",
@@ -238,6 +239,7 @@ def _notify_worker_last_video(storyboard: VideoStoryboard) -> None:
                 "video_id": storyboard.video_id,
                 "mode": storyboard.mode,
                 "title": storyboard.social.title,
+                "source_brief_id": str(ctx.get("source_brief_id") or ""),
             },
             timeout=15,
         )
@@ -267,12 +269,13 @@ def purge_work_dir(work_dir: pathlib.Path) -> None:
     """Remove any leftover media, PDFs, or HTML artifacts from a previous local run."""
     if not work_dir.exists():
         return
-    for sub in ("user_assets", "user_docs", "media", "media3d"):
+    for sub in ("user_assets", "user_docs", "media", "media3d", "rev_feedback_images"):
         shutil.rmtree(work_dir / sub, ignore_errors=True)
     for pattern in (
         "user_media.*",
         "rush_input.*",
         "topic_voice_*.*",
+        "feedback_voice*.*",
         "composition_*.html",
         "concept.html",
         "silent.mp4",
@@ -283,6 +286,191 @@ def purge_work_dir(work_dir: pathlib.Path) -> None:
                 p.unlink()
             except OSError:
                 pass
+
+
+def _rehydrate_context_assets(
+    storyboard: VideoStoryboard,
+    work_dir: pathlib.Path,
+    source_brief_id: str = "",
+) -> None:
+    """Re-download missing original user assets inside fresh CircleCI revise containers."""
+    from PIL import Image
+
+    ctx: dict[str, Any] = dict(storyboard.context_assets or {})
+    assets_dir = work_dir / "user_assets"
+    docs_dir = work_dir / "user_docs"
+
+    def _download_media_list(items: list[dict[str, Any]], kind_default: str, prefix: str) -> list[dict[str, Any]]:
+        out: list[dict[str, Any]] = []
+        assets_dir.mkdir(parents=True, exist_ok=True)
+        for idx, item in enumerate(items[:16], 1):
+            if not isinstance(item, dict):
+                continue
+            entry = dict(item)
+            p_str = str(entry.get("path") or "").strip()
+            fid = str(entry.get("file_id") or "").strip()
+            if (not p_str or not pathlib.Path(p_str).is_file()) and fid:
+                try:
+                    local_p = download_file(
+                        fid,
+                        assets_dir / f"{prefix}_{idx:02d}.jpg",
+                        preserve_ext=True,
+                    )
+                    entry["path"] = str(local_p)
+                except Exception as exc:
+                    print(f"[cli] rehydrate {kind_default} #{idx} failed: {exc}", flush=True)
+            out.append(entry)
+        return out
+
+    if ctx.get("user_screenshots"):
+        ctx["user_screenshots"] = _download_media_list(list(ctx["user_screenshots"]), "screenshot", "shot")
+    if ctx.get("user_icons"):
+        ctx["user_icons"] = _download_media_list(list(ctx["user_icons"]), "icon", "icon")
+    if ctx.get("user_pdfs"):
+        docs_dir.mkdir(parents=True, exist_ok=True)
+        re_pdfs: list[dict[str, Any]] = []
+        for idx, doc_item in enumerate(list(ctx["user_pdfs"])[:4], 1):
+            if not isinstance(doc_item, dict):
+                continue
+            entry = dict(doc_item)
+            p_str = str(entry.get("path") or "").strip()
+            fid = str(entry.get("file_id") or "").strip()
+            if (not p_str or not pathlib.Path(p_str).is_file()) and fid:
+                try:
+                    fname = str(entry.get("filename") or f"doc_{idx:02d}.pdf")
+                    ext_guess = pathlib.Path(fname).suffix.lower() or ".pdf"
+                    local_d = download_file(
+                        fid,
+                        docs_dir / f"doc_{idx:02d}{ext_guess}",
+                        max_mb=20,
+                        preserve_ext=True,
+                    )
+                    entry["path"] = str(local_d)
+                except Exception as exc:
+                    print(f"[cli] rehydrate pdf #{idx} failed: {exc}", flush=True)
+            re_pdfs.append(entry)
+        ctx["user_pdfs"] = re_pdfs
+
+    # Check if any file is still missing and fall back to original brief in KV
+    has_missing = any(
+        not (str(it.get("path") or "") and pathlib.Path(str(it["path"])).is_file())
+        for group_key in ("user_screenshots", "user_icons", "user_pdfs")
+        for it in (ctx.get(group_key) or [])
+        if isinstance(it, dict)
+    )
+    eff_source_id = str(ctx.get("source_brief_id") or source_brief_id or "").strip()
+    if eff_source_id and (
+        has_missing
+        or (not ctx.get("user_screenshots") and not ctx.get("user_icons") and not ctx.get("user_pdfs"))
+    ):
+        try:
+            orig_brief = _fetch_worker_brief(eff_source_id)
+        except Exception as exc:
+            print(f"[cli] source brief {eff_source_id} fetch skipped: {exc}", flush=True)
+            orig_brief = {}
+
+        if orig_brief:
+            ctx["source_brief_id"] = eff_source_id
+            if not ctx.get("user_script") and orig_brief.get("user_script"):
+                ctx["user_script"] = str(orig_brief["user_script"]).strip()
+            raw_docs = list(orig_brief.get("script_docs") or [])
+            if raw_docs and not any(
+                str(p.get("path") or "") and pathlib.Path(str(p["path"])).is_file()
+                for p in (ctx.get("user_pdfs") or [])
+            ):
+                docs_dir.mkdir(parents=True, exist_ok=True)
+                user_pdfs: list[dict[str, Any]] = []
+                extracted_texts: list[str] = []
+                for idx, doc_item in enumerate(raw_docs[:4], 1):
+                    fid = str(doc_item.get("file_id") or "").strip()
+                    if not fid:
+                        continue
+                    fname = str(doc_item.get("filename") or f"script_{idx}.pdf").strip()
+                    ext_guess = pathlib.Path(fname).suffix.lower() or ".pdf"
+                    local_doc = download_file(fid, docs_dir / f"doc_{idx:02d}{ext_guess}", max_mb=20, preserve_ext=True)
+                    suffix = local_doc.suffix.lower()
+                    if suffix in (".txt", ".md"):
+                        t = local_doc.read_text(encoding="utf-8", errors="replace").strip()
+                        if t:
+                            extracted_texts.append(f"[{fname}]\n{t}")
+                    elif suffix == ".docx":
+                        d = _extract_docx_text(local_doc)
+                        if d:
+                            extracted_texts.append(f"[{fname}]\n{d}")
+                    elif suffix == ".pdf":
+                        user_pdfs.append({
+                            "index": len(user_pdfs) + 1,
+                            "file_id": fid,
+                            "path": str(local_doc),
+                            "filename": fname,
+                            "mime": "application/pdf",
+                        })
+                if extracted_texts and not ctx.get("user_script"):
+                    ctx["user_script"] = "\n\n".join(extracted_texts)
+                if user_pdfs:
+                    ctx["user_pdfs"] = user_pdfs
+
+            raw_assets = list(orig_brief.get("assets") or [])
+            if raw_assets and (
+                not any(
+                    str(it.get("path") or "") and pathlib.Path(str(it["path"])).is_file()
+                    for it in (ctx.get("user_screenshots") or [])
+                )
+                or not any(
+                    str(it.get("path") or "") and pathlib.Path(str(it["path"])).is_file()
+                    for it in (ctx.get("user_icons") or [])
+                )
+            ):
+                assets_dir.mkdir(parents=True, exist_ok=True)
+                re_shots: list[dict[str, Any]] = []
+                re_icons: list[dict[str, Any]] = []
+                for idx, item in enumerate(raw_assets[:16], 1):
+                    fid = str(item.get("file_id") or "").strip()
+                    if not fid:
+                        continue
+                    kind = "icon" if item.get("kind") == "icon" else "screenshot"
+                    local_path = download_file(fid, assets_dir / f"asset_{idx:02d}.jpg", preserve_ext=True)
+                    if kind != "icon":
+                        try:
+                            with Image.open(local_path) as im:
+                                w, h = im.size
+                            if w > 0 and h > 0 and max(w, h) <= 640 and 0.85 <= (w / h) <= 1.18:
+                                kind = "icon"
+                        except Exception:
+                            pass
+                    entry = {
+                        "index": len(re_icons) + 1 if kind == "icon" else len(re_shots) + 1,
+                        "file_id": fid,
+                        "path": str(local_path),
+                        "caption": str(item.get("caption") or "").strip(),
+                        "filename": str(item.get("filename") or local_path.name),
+                        "kind": kind,
+                    }
+                    if kind == "icon":
+                        re_icons.append(entry)
+                    else:
+                        re_shots.append(entry)
+                if re_shots:
+                    ctx["user_screenshots"] = re_shots
+                if re_icons:
+                    ctx["user_icons"] = re_icons
+
+    if ctx.get("user_screenshots"):
+        first_shot = next(
+            (str(s["path"]) for s in ctx["user_screenshots"] if s.get("path") and pathlib.Path(str(s["path"])).is_file()),
+            "",
+        )
+        if first_shot:
+            ctx["user_media_path"] = first_shot
+    elif ctx.get("user_icons"):
+        first_icon = next(
+            (str(s["path"]) for s in ctx["user_icons"] if s.get("path") and pathlib.Path(str(s["path"])).is_file()),
+            "",
+        )
+        if first_icon:
+            ctx["user_media_path"] = first_icon
+
+    storyboard.context_assets = ctx
 
 
 def cmd_generate(args: argparse.Namespace) -> None:
@@ -308,6 +496,8 @@ def cmd_generate(args: argparse.Namespace) -> None:
         WORK_DIR.mkdir(parents=True, exist_ok=True)
         OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
         context_assets: dict[str, Any] = {}
+        if brief_id:
+            context_assets["source_brief_id"] = brief_id
         aspect = str(getattr(args, "aspect", "") or brief.get("aspect") or "").strip()
         if aspect in ("9:16", "16:9"):
             context_assets["aspect_ratio"] = aspect
@@ -357,6 +547,7 @@ def cmd_generate(args: argparse.Namespace) -> None:
                     user_pdfs.append(
                         {
                             "index": len(user_pdfs) + 1,
+                            "file_id": fid,
                             "path": str(local_doc),
                             "filename": fname,
                             "mime": "application/pdf",
@@ -422,6 +613,7 @@ def cmd_generate(args: argparse.Namespace) -> None:
                         pass
                 entry = {
                     "index": len(user_icons) + 1 if kind == "icon" else len(user_screenshots) + 1,
+                    "file_id": fid,
                     "path": str(local_path),
                     "caption": str(item.get("caption") or "").strip(),
                     "filename": str(item.get("filename") or local_path.name),
@@ -556,19 +748,58 @@ def cmd_revise(args: argparse.Namespace) -> None:
     storyboard = VideoStoryboard.model_validate_json(sb_path.read_text(encoding="utf-8"))
 
     reporter = TelegramStepReporter(mode=storyboard.mode, action="revise", topic_hint=storyboard.topic)
-    reporter.start("storyboard", "Lecture du retour & réécriture JSON…")
+    reporter.start("storyboard", "Lecture du retour (captures / texte / audio) & réécriture JSON…")
 
     try:
-        voice_path: pathlib.Path | None = None
-        if args.voice_file_id:
-            voice_path = OUTPUT_DIR / "feedback_voice.ogg"
-            download_file(args.voice_file_id, voice_path)
+        purge_work_dir(WORK_DIR)
+        WORK_DIR.mkdir(parents=True, exist_ok=True)
+        OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
+
+        rev_brief_id = str(getattr(args, "brief_id", "") or "").strip()
+        rev_brief: dict[str, Any] = _fetch_worker_brief(rev_brief_id) if rev_brief_id else {}
+
+        feedback_text = str(rev_brief.get("feedback_text") or args.feedback_text or "").strip()
+
+        voice_fids: list[str] = list(rev_brief.get("voice_file_ids") or [])
+        single_voice = str(getattr(args, "voice_file_id", "") or "").strip()
+        if single_voice and single_voice not in voice_fids:
+            voice_fids.append(single_voice)
+
+        voice_paths: list[pathlib.Path] = []
+        for idx, vfid in enumerate(voice_fids[:6], 1):
+            vp = WORK_DIR / f"feedback_voice_{idx:02d}.ogg"
+            download_file(vfid, vp)
+            voice_paths.append(vp)
+
+        feedback_images: list[dict[str, Any]] = []
+        raw_fb_imgs = list(rev_brief.get("feedback_images") or [])
+        if raw_fb_imgs:
+            fb_dir = WORK_DIR / "rev_feedback_images"
+            fb_dir.mkdir(parents=True, exist_ok=True)
+            for idx, item in enumerate(raw_fb_imgs[:8], 1):
+                fid = str(item.get("file_id") or "").strip()
+                if not fid:
+                    continue
+                local_fb = download_file(fid, fb_dir / f"fb_{idx:02d}.jpg", preserve_ext=True)
+                feedback_images.append(
+                    {
+                        "index": idx,
+                        "path": str(local_fb),
+                        "caption": str(item.get("caption") or "").strip(),
+                        "filename": str(item.get("filename") or local_fb.name),
+                    }
+                )
+
+        source_brief_id = str(rev_brief.get("source_brief_id") or "").strip()
+        _rehydrate_context_assets(storyboard, WORK_DIR, source_brief_id=source_brief_id)
 
         updated_sb, effective_feedback = revise_storyboard(
             storyboard=storyboard,
-            feedback_text=args.feedback_text or "",
+            feedback_text=feedback_text,
             brand=brand,
-            voice_audio_path=voice_path,
+            voice_audio_path=voice_paths[0] if voice_paths else None,
+            voice_audio_paths=voice_paths,
+            feedback_images=feedback_images,
         )
         reporter.update("storyboard", "done", f"v{updated_sb.version} prête ({len(updated_sb.scenes)} scènes)")
 
@@ -705,6 +936,7 @@ def main() -> None:
     p_rev = sub.add_parser("revise")
     p_rev.add_argument("--storyboard", default=str(OUTPUT_DIR / "storyboard.json"))
     p_rev.add_argument("--video", default=str(OUTPUT_DIR / "video.mp4"))
+    p_rev.add_argument("--brief-id", default="")
     p_rev.add_argument("--feedback-text", default="")
     p_rev.add_argument("--voice-file-id", default="")
     p_rev.add_argument("--send-telegram", action="store_true")

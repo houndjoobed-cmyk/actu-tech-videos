@@ -230,6 +230,7 @@ jobs:
           no_output_timeout: 15m
           environment:
             PARAM_VIDEO_ID: << pipeline.parameters.video_id >>
+            PARAM_BRIEF_ID: << pipeline.parameters.brief_id >>
             PARAM_FEEDBACK: << pipeline.parameters.feedback_text >>
             PARAM_FEEDBACK_B64: << pipeline.parameters.feedback_b64 >>
             PARAM_VOICE_ID: << pipeline.parameters.voice_file_id >>
@@ -239,6 +240,7 @@ jobs:
             import base64, json, os, subprocess
 
             vid = os.environ.get("PARAM_VIDEO_ID", "").strip()
+            brief_id = os.environ.get("PARAM_BRIEF_ID", "").strip()
             tag = f"video-{vid}"
             fb_b64 = os.environ.get("PARAM_FEEDBACK_B64", "").strip()
             fb = os.environ.get("PARAM_FEEDBACK", "").strip()
@@ -256,16 +258,17 @@ jobs:
                 check=True,
             )
 
-            subprocess.run(
-                [
-                    "python", "-m", "automation.cli", "revise",
-                    "--storyboard", "output/storyboard.json",
-                    "--video", "output/video.mp4",
-                    "--feedback-text", fb,
-                    "--voice-file-id", voice_id,
-                ],
-                check=True,
-            )
+            rev_cmd = [
+                "python", "-m", "automation.cli", "revise",
+                "--storyboard", "output/storyboard.json",
+                "--video", "output/video.mp4",
+                "--feedback-text", fb,
+                "--voice-file-id", voice_id,
+            ]
+            if brief_id:
+                rev_cmd += ["--brief-id", brief_id]
+
+            subprocess.run(rev_cmd, check=True)
 
             meta = json.load(open("output/meta.json", encoding="utf-8"))
             title = str(meta.get("title", "")).replace("\n", " ").strip()

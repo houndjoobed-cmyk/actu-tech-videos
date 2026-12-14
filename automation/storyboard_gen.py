@@ -641,6 +641,33 @@ def _build_vision_asset_parts(
     return parts
 
 
+def _build_feedback_image_parts(feedback_images: list[dict[str, Any]]) -> list[Any]:
+    """Convert user-submitted error/annotation screenshots into higher-detail JPEG parts for revision Vision."""
+    import io
+    from PIL import Image
+
+    parts: list[Any] = []
+    for idx_pos, item in enumerate(feedback_images[:8], 1):
+        path_str = str(item.get("path") or "").strip()
+        if not path_str or not pathlib.Path(path_str).is_file():
+            continue
+        try:
+            with Image.open(path_str) as im:
+                rgb = im.convert("RGB")
+                rgb.thumbnail((960, 960))
+                buf = io.BytesIO()
+                rgb.save(buf, format="JPEG", quality=86)
+                img_bytes = buf.getvalue()
+            idx = item.get("index", idx_pos)
+            cap = str(item.get("caption") or item.get("filename") or "").strip()
+            lbl = f"CAPTURE D'ERREUR / RETOUR UTILISATEUR #{idx}" + (f" ({cap})" if cap else "")
+            parts.append(lbl)
+            parts.append(types.Part.from_bytes(data=img_bytes, mime_type="image/jpeg"))
+        except Exception as exc:
+            print(f"[storyboard_gen] Feedback image skipped ({path_str}): {exc}", flush=True)
+    return parts
+
+
 def _build_pdf_parts(user_pdfs: list[dict[str, Any]]) -> list[Any]:
     """Attach uploaded script PDF documents directly as multimodal PDF parts for Gemini."""
     parts: list[Any] = []
@@ -1055,22 +1082,46 @@ def revise_storyboard(
     feedback_text: str,
     brand: dict[str, Any],
     voice_audio_path: pathlib.Path | None = None,
+    voice_audio_paths: list[pathlib.Path] | None = None,
+    feedback_images: list[dict[str, Any]] | None = None,
     qa_mode: bool = False,
 ) -> tuple[VideoStoryboard, str]:
-    """Apply user feedback (or automated QA fix instructions) to an existing storyboard."""
+    """Apply user feedback (text, voice notes, and/or error screenshots) or QA instructions to a storyboard."""
     client = _get_client()
 
     effective_feedback = (feedback_text or "").strip()
-    if voice_audio_path and voice_audio_path.exists():
-        transcribed = transcribe_telegram_voice(voice_audio_path)
+    all_voice_paths: list[pathlib.Path] = []
+    seen_voice_keys: set[str] = set()
+    for candidate in list(voice_audio_paths or []) + ([voice_audio_path] if voice_audio_path else []):
+        if candidate and candidate.exists():
+            key = str(candidate.resolve())
+            if key not in seen_voice_keys:
+                seen_voice_keys.add(key)
+                all_voice_paths.append(candidate)
+
+    voice_notes: list[str] = []
+    for idx, vp in enumerate(all_voice_paths, 1):
+        transcribed = transcribe_telegram_voice(vp)
+        if transcribed:
+            prefix = f"[Note vocale #{idx}] :" if len(all_voice_paths) > 1 else "[Note vocale] :"
+            voice_notes.append(f"{prefix} {transcribed}")
+    if voice_notes:
+        joined_voices = "\n".join(voice_notes)
         effective_feedback = (
-            f"{effective_feedback}\n[Note vocale] : {transcribed}".strip()
+            f"{effective_feedback}\n{joined_voices}".strip()
             if effective_feedback
-            else transcribed
+            else joined_voices
         )
 
-    if not effective_feedback:
-        raise ValueError("Aucun retour texte ou vocal fourni pour modifier la vidéo.")
+    feedback_img_parts = _build_feedback_image_parts(list(feedback_images or []))
+    if not effective_feedback and feedback_img_parts:
+        n_fb_imgs = len(feedback_img_parts) // 2
+        effective_feedback = (
+            f"Correction visuelle demandée à partir de {n_fb_imgs} capture(s) d'écran de scènes défectueuses."
+        )
+
+    if not effective_feedback and not feedback_img_parts:
+        raise ValueError("Aucun retour texte, vocal ou capture d'écran fourni pour modifier la vidéo.")
 
     touches_outro = any(k in effective_feedback.lower() for k in ("outro", "fin", "abonner", "marque"))
     target_version = storyboard.version if qa_mode else storyboard.version + 1
@@ -1091,12 +1142,28 @@ def revise_storyboard(
         + _build_pdf_parts(list(ctx_assets.get("user_pdfs") or []))
     )
 
+    fb_images_note = ""
+    if feedback_img_parts:
+        n_fb_imgs = len(feedback_img_parts) // 2
+        fb_images_note = (
+            f"\nCAPTURES D'ERREUR / RETOUR UTILISATEUR JOINTES ({n_fb_imgs}) :\n"
+            "- Observe attentivement chaque image `CAPTURE D'ERREUR / RETOUR UTILISATEUR #i` "
+            "(texte affiché à l'écran, badge, tableau, terminal, flèches, cercles rouges ou annotations) "
+            "et retrouve la ou les scènes exactes (`s01`, `s02`, ...) dans le STORYBOARD ACTUEL ci-dessous qui correspondent à ce visuel.\n"
+            "- Corrige directement ces scènes ciblées (`visual_type`, `title`, `subtitle`, `display`, `tts`, "
+            "`badge`, `ui_card`, `terminal_lines`, `flow_steps`, `stat_value`, `screenshot_index`, `icon_index`, `asset_query`, etc.).\n"
+            "- ATTENTION : ne mets JAMAIS une `CAPTURE D'ERREUR / RETOUR UTILISATEUR #i` dans `screenshot_index` ou `icon_index` du storyboard ; "
+            "seules les pièces originales `CAPTURE #k` / `ICÔNE #k` (si présentes) servent à afficher des médias dans la vidéo.\n"
+        )
+
+    all_media_parts = feedback_img_parts + revise_media_parts
+
     prompt = f"""Tu es le monteur vidéo de « {brand['brand_name']} ».
 {role_intro}
 
 CORRECTIONS REQUISES :
 « {effective_feedback} »
-
+{fb_images_note}
 STORYBOARD ACTUEL (JSON) :
 {storyboard.model_dump_json(indent=2)}
 
@@ -1105,7 +1172,7 @@ STORYBOARD ACTUEL (JSON) :
 {scene_guide}
 
 CONSIGNES :
-1. Applique EXACTEMENT les corrections demandées (raccourcir un label, fixer un tableau/barre, passer une requête en français, corriger les index CAPTURE # / ICÔNE #, supprimer toute donnée hors-sujet, etc.).
+1. Applique EXACTEMENT les corrections demandées (raccourcir un label, fixer un tableau/barre/badge/texte montré sur la capture d'erreur, passer une requête en français, corriger les index CAPTURE # / ICÔNE #, supprimer toute donnée hors-sujet, etc.).
 2. Conserve les autres scènes intactes pour ne pas casser ce qui fonctionne déjà.
 3. Garde la dernière scène de type `outro` et un total de 6 à 14 scènes numérotées séquentiellement (`s01`, `s02`, ...).
 4. Garde `version` à {target_version}.
@@ -1122,7 +1189,7 @@ CONSIGNES :
         enforce_brand_outro=(not touches_outro and not has_user_script and storyboard.mode in ("news", "concept", "pop")),
         aspect_ratio=storyboard.aspect_ratio,
         context_assets=storyboard.context_assets,
-        media_parts=revise_media_parts or None,
+        media_parts=all_media_parts or None,
     )
     updated.video_id = storyboard.video_id
     updated.version = target_version

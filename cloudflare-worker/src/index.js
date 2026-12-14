@@ -216,12 +216,22 @@ async function handleBriefRoutes(request, env, url) {
     const body = await request.json().catch(() => ({}));
     const chatId = String(body.chat_id || env.TELEGRAM_CHAT_ID || "").trim();
     if (body.video_id) {
+      let sourceBriefId = String(body.source_brief_id || "").trim();
+      if (!sourceBriefId) {
+        const rawLastBrief = await env.BOT_STATE.get(`last_brief:${chatId}`);
+        if (rawLastBrief) {
+          try {
+            sourceBriefId = String(JSON.parse(rawLastBrief)?.brief_id || "");
+          } catch {}
+        }
+      }
       await env.BOT_STATE.put(
         `last_video:${chatId}`,
         JSON.stringify({
           video_id: String(body.video_id),
           mode: String(body.mode || ""),
           title: String(body.title || ""),
+          source_brief_id: sourceBriefId,
           updated_at: new Date().toISOString(),
         }),
         { expirationTtl: 604800 }
@@ -395,6 +405,102 @@ async function getLastVideo(env, chatId) {
   } catch {
     return null;
   }
+}
+
+function emptyRevSession(videoId) {
+  return {
+    video_id: String(videoId || ""),
+    feedback_texts: [],
+    voice_file_ids: [],
+    updated_at: Date.now(),
+  };
+}
+
+async function getRevSession(env, chatId) {
+  if (!env.BOT_STATE) return null;
+  const raw = await env.BOT_STATE.get(`rev_session:${chatId}`);
+  if (!raw) return null;
+  try {
+    const parsed = JSON.parse(raw);
+    if (!parsed || !parsed.video_id) return null;
+    return {
+      video_id: String(parsed.video_id),
+      feedback_texts: Array.isArray(parsed.feedback_texts) ? parsed.feedback_texts : [],
+      voice_file_ids: Array.isArray(parsed.voice_file_ids) ? parsed.voice_file_ids : [],
+      updated_at: Number(parsed.updated_at || Date.now()),
+    };
+  } catch {
+    return null;
+  }
+}
+
+async function saveRevSession(env, chatId, session) {
+  if (!env.BOT_STATE) return;
+  session.updated_at = Date.now();
+  await env.BOT_STATE.put(`rev_session:${chatId}`, JSON.stringify(session), { expirationTtl: HISTORY_TTL });
+}
+
+async function saveRevAsset(env, chatId, msgId, meta) {
+  if (!env.BOT_STATE) return;
+  await env.BOT_STATE.put(`rev_asset:${chatId}:${msgId}`, JSON.stringify(meta), { expirationTtl: HISTORY_TTL });
+}
+
+async function listRevAssets(env, chatId) {
+  if (!env.BOT_STATE) return [];
+  const items = [];
+  let cursor;
+  do {
+    const listRes = await env.BOT_STATE.list({ prefix: `rev_asset:${chatId}:`, cursor });
+    const fetched = await Promise.all(listRes.keys.map((k) => env.BOT_STATE.get(k.name)));
+    for (const raw of fetched) {
+      if (!raw) continue;
+      try {
+        items.push(JSON.parse(raw));
+      } catch {}
+    }
+    cursor = listRes.list_complete ? undefined : listRes.cursor;
+  } while (cursor);
+  items.sort((a, b) => (a.ts || 0) - (b.ts || 0));
+  return items;
+}
+
+async function clearRevSession(env, chatId) {
+  if (!env.BOT_STATE) return;
+  await env.BOT_STATE.delete(`rev_session:${chatId}`);
+  let cursor;
+  do {
+    const listRes = await env.BOT_STATE.list({ prefix: `rev_asset:${chatId}:`, cursor });
+    const names = listRes.keys.map((k) => k.name);
+    if (names.length) {
+      await Promise.all(names.map((name) => env.BOT_STATE.delete(name)));
+    }
+    cursor = listRes.list_complete ? undefined : listRes.cursor;
+  } while (cursor);
+}
+
+function summarizeRevSessionHtml(session, revAssets) {
+  const nShots = revAssets.length;
+  const nVoices = (session.voice_file_ids || []).length;
+  const txt = (session.feedback_texts || []).join("\n").trim();
+  const lines = [`✏️ <b>Modifications en préparation</b> — <code>[VID:${escapeHtml(session.video_id)}]</code>`];
+  lines.push(`• Captures d'écran d'erreur : ${nShots}`);
+  lines.push(`• Notes vocales : ${nVoices}`);
+  if (txt) {
+    lines.push(`• Instructions écrites : <i>${escapeHtml(txt.slice(0, 180))}${txt.length > 180 ? "…" : ""}</i>`);
+  }
+  lines.push(`\nAjoute d'autres captures 📸, un texte ✍️ ou une note vocale 🎤, puis clique sur <b>🚀 Appliquer les corrections</b>.`);
+  return lines.join("\n");
+}
+
+function buildRevSessionKeyboard() {
+  return {
+    inline_keyboard: [
+      [
+        { text: "🚀 Appliquer les corrections", callback_data: "rev_launch" },
+        { text: "❌ Annuler la modif", callback_data: "rev_cancel" },
+      ],
+    ],
+  };
 }
 
 function projectHasLaunchableContent(project, assets) {
@@ -574,6 +680,11 @@ async function createBriefAndTriggerGenerate(env, chatId, project, assets) {
 
   if (env.BOT_STATE) {
     await env.BOT_STATE.put(`brief:${briefId}`, JSON.stringify(brief), { expirationTtl: BRIEF_TTL });
+    await env.BOT_STATE.put(
+      `last_brief:${chatId}`,
+      JSON.stringify({ brief_id: briefId, mode, ts: Date.now() }),
+      { expirationTtl: 604800 }
+    );
   }
 
   await triggerCircleCi(env, {
@@ -586,6 +697,66 @@ async function createBriefAndTriggerGenerate(env, chatId, project, assets) {
 
   await clearProject(env, chatId, true);
   return { briefId, mode, aspect, brief };
+}
+
+async function createRevisionBriefAndTrigger(
+  env,
+  chatId,
+  videoId,
+  { feedbackText = "", voiceFileIds = [], feedbackImages = [] } = {}
+) {
+  if (!isCircleCiEnabled(env)) {
+    throw new Error("CIRCLECI_TOKEN manquant.");
+  }
+  let sourceBriefId = "";
+  const lastVideo = await getLastVideo(env, chatId);
+  if (lastVideo && (!lastVideo.video_id || lastVideo.video_id === String(videoId))) {
+    sourceBriefId = String(lastVideo.source_brief_id || "");
+    if (!sourceBriefId && env.BOT_STATE) {
+      const rawLastBrief = await env.BOT_STATE.get(`last_brief:${chatId}`);
+      if (rawLastBrief) {
+        try {
+          sourceBriefId = String(JSON.parse(rawLastBrief)?.brief_id || "");
+        } catch {}
+      }
+    }
+  }
+
+  const briefId = `rev_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
+  const cleanVoices = Array.isArray(voiceFileIds) ? voiceFileIds.filter(Boolean).slice(0, 6) : [];
+  const cleanImages = (Array.isArray(feedbackImages) ? feedbackImages : []).slice(0, 8).map((a, idx) => ({
+    index: idx + 1,
+    file_id: a.file_id,
+    caption: a.caption || "",
+    filename: a.filename || "",
+    mime: a.mime || "",
+    ts: a.ts || 0,
+  }));
+
+  const brief = {
+    brief_id: briefId,
+    chat_id: String(chatId),
+    video_id: String(videoId),
+    source_brief_id: sourceBriefId,
+    feedback_text: String(feedbackText || "").trim(),
+    voice_file_ids: cleanVoices,
+    feedback_images: cleanImages,
+  };
+
+  if (env.BOT_STATE) {
+    await env.BOT_STATE.put(`brief:${briefId}`, JSON.stringify(brief), { expirationTtl: BRIEF_TTL });
+  }
+
+  await triggerCircleCi(env, {
+    action: "revise",
+    video_id: String(videoId),
+    brief_id: briefId,
+    feedback_b64: utf8ToBase64(brief.feedback_text.slice(0, 500)),
+    voice_file_id: cleanVoices[0] || "",
+  });
+
+  await clearRevSession(env, chatId);
+  return { briefId, brief };
 }
 
 async function createBriefAndTriggerReference(env, chatId, project) {
@@ -822,7 +993,7 @@ RÈGLES D'OR DE DÉCISION :
 1. "update_project" : quand l'utilisateur envoie un script (long texte >= 200 car., document PDF/TXT/MD/DOCX ou texte structuré), des captures/icônes, un sujet, ou précise des consignes ("respecte fidèlement le script mais ajoute les animations et le savoir-faire du format, ne sois pas trop carré"). Sauvegarde sans lancer tout de suite pour lui permettre d'ajouter d'autres images/notes, sauf s'il demande explicitement de lancer maintenant ! Si un ancien dossier différent non lancé traîne encore et que l'utilisateur démarre un TOUT NOUVEAU script/PDF/sujet indépendant, mets "reset_previous_dossier": true pour purger les anciens médias/scripts !
 2. "launch_generate" : UNIQUEMENT quand l'utilisateur dit explicitement de lancer / générer / démarrer la vidéo ("lance", "vas-y", "génère", "fais la vidéo", "go") OU envoie une commande directe courte sans autre ajout attendu (et que le dossier ou son message contient un sujet/script/vocal/rush). Si le mode n'était pas précisé, déduis le meilleur format (par ex. "chibi" pour un tuto/script avec captures/icônes, "news" pour une actu).
 3. "analyze_reference" : quand l'utilisateur envoie une vidéo exemple / modèle (ou lien vidéo) en demandant d'analyser ce style, de faire "comme cette vidéo", ou "dis-moi ce dont tu as besoin pour faire pareil". (À ne pas confondre avec "montage" où il envoie SON propre rush face-cam à découper/sous-titrer.)
-4. "revise_video" / "publish_video" / "reject_video" : s'il demande de modifier, publier ou rejeter la dernière vidéo (utilise video_id de DERNIÈRE VIDÉO GÉNÉRÉE).
+4. "revise_video" / "publish_video" / "reject_video" : s'il demande de modifier, corriger (avec texte, vocal et/ou capture(s) d'écran d'erreur), publier ou rejeter la dernière vidéo (utilise video_id de DERNIÈRE VIDÉO GÉNÉRÉE).
 5. "check_status" / "show_menu" / "clear_project" : statut CircleCI, menu visuel, ou vider le dossier.
 6. "chat" : quand il pose une question, demande un avis, brainstorme un script ou discute normalement sans modifier le dossier.
 
@@ -961,11 +1132,16 @@ FORMAT DE RÉPONSE JSON STRICT UNIQUEMENT :
       return;
     }
     if (act === "revise_video") {
-      await triggerAction(env, "revise_video", {
-        video_id: vid,
-        feedback_text: upd.feedback_text || att.rawText,
-        voice_file_id: att.voiceFileId || "",
+      const voices = att.voiceFileId ? [att.voiceFileId] : (curProject.voice_file_ids || []);
+      const revImgs = [...curAssets];
+      await createRevisionBriefAndTrigger(env, chatId, vid, {
+        feedbackText: upd.feedback_text || att.rawText,
+        voiceFileIds: voices,
+        feedbackImages: revImgs,
       });
+      if (revImgs.length || (curProject.voice_file_ids || []).length) {
+        await clearProject(env, chatId, false);
+      }
     } else {
       await triggerAction(env, act, { video_id: vid });
     }
@@ -1148,6 +1324,48 @@ async function handleCallback(cq, env) {
     return;
   }
 
+  if (data === "rev_launch") {
+    const revSession = await getRevSession(env, chatId);
+    const revAssets = await listRevAssets(env, chatId);
+    if (!revSession || (!revAssets.length && !(revSession.feedback_texts || []).length && !(revSession.voice_file_ids || []).length)) {
+      await tgApi(env, "answerCallbackQuery", {
+        callback_query_id: cq.id,
+        text: "Envoie d'abord une capture, un texte ou une note vocale.",
+        show_alert: true,
+      });
+      return;
+    }
+    await tgApi(env, "answerCallbackQuery", { callback_query_id: cq.id, text: "Modification lancée !" });
+    await tgApi(env, "editMessageReplyMarkup", {
+      chat_id: chatId,
+      message_id: cq.message.message_id,
+      reply_markup: { inline_keyboard: [] },
+    }).catch(() => {});
+    await createRevisionBriefAndTrigger(env, chatId, revSession.video_id, {
+      feedbackText: (revSession.feedback_texts || []).join("\n"),
+      voiceFileIds: revSession.voice_file_ids || [],
+      feedbackImages: revAssets,
+    });
+    await tgSend(
+      env,
+      `🛠️ <b>Modification lancée pour</b> <code>[VID:${escapeHtml(revSession.video_id)}]</code> ` +
+        `(${revAssets.length} capture(s), ${(revSession.voice_file_ids || []).length} vocal(aux)).\n⏳ Suivi en direct ci-dessous.`
+    );
+    return;
+  }
+
+  if (data === "rev_cancel") {
+    await clearRevSession(env, chatId);
+    await tgApi(env, "answerCallbackQuery", { callback_query_id: cq.id, text: "Modification annulée." });
+    await tgApi(env, "editMessageReplyMarkup", {
+      chat_id: chatId,
+      message_id: cq.message.message_id,
+      reply_markup: { inline_keyboard: [] },
+    }).catch(() => {});
+    await tgSend(env, "❌ Session de modification annulée. Envoie-moi un nouveau message quand tu veux !");
+    return;
+  }
+
   const sep = data.indexOf(":");
   if (sep === -1) return;
   const action = data.slice(0, sep);
@@ -1172,11 +1390,16 @@ async function handleCallback(cq, env) {
     }).catch(() => {});
     await tgSend(env, `🗑️ Rejet en cours pour <code>[VID:${escapeHtml(videoId)}]</code>.`);
   } else if (action === "rev") {
-    await tgApi(env, "answerCallbackQuery", { callback_query_id: cq.id, text: "Envoie ta correction par écrit ou note vocale." });
+    await clearRevSession(env, chatId);
+    await saveRevSession(env, chatId, emptyRevSession(videoId));
+    await tgApi(env, "answerCallbackQuery", { callback_query_id: cq.id, text: "Envoie captures, texte ou note vocale !" });
     await tgSend(
       env,
-      `✏️ <b>Modification demandée pour</b> <code>[VID:${escapeHtml(videoId)}]</code>\n\nRéponds à <b>ce message</b> avec un texte ✍️ ou une note vocale 🎤.`,
-      { reply_markup: { force_reply: true, selective: true, input_field_placeholder: "Écris ou enregistre ta correction..." } }
+      `✏️ <b>Modification demandée pour</b> <code>[VID:${escapeHtml(videoId)}]</code>\n\n` +
+        `Envoie ici <b>1 ou plusieurs captures d'écran 📸</b> de(s) scène(s) à corriger (éventuellement annotées), ` +
+        `avec un <b>texte ✍️</b> et/ou une <b>note vocale 🎤</b>.\n` +
+        `Quand tout est prêt, clique sur <b>🚀 Appliquer les corrections</b>.`,
+      { reply_markup: buildRevSessionKeyboard() }
     );
   }
 }
@@ -1276,43 +1499,7 @@ async function handleMessage(msg, env) {
   const att = extractAttachments(msg);
   const rawText = att.rawText;
 
-  // Save incoming image atomically right away (even before album debounce)
-  if (att.mediaFileId) {
-    await saveProjectAsset(env, chatId, att.msgId, {
-      file_id: att.mediaFileId,
-      kind: att.assetKind || "screenshot",
-      caption: rawText.slice(0, 240),
-      filename: att.filename,
-      mime: att.mime,
-      width: att.width,
-      height: att.height,
-      ts: Date.now(),
-    });
-  }
-
-  // Reply to an existing [VID:...] takes priority for revisions
-  const replyParent = msg.reply_to_message;
-  if (replyParent && !att.mediaGroupId) {
-    const sourceText = `${replyParent.text || ""}\n${replyParent.caption || ""}`;
-    const match = sourceText.match(/\[VID:([a-zA-Z0-9_-]+)\]/);
-    if (match) {
-      const videoId = match[1];
-      if (!rawText && !att.voiceFileId) {
-        await tgSend(env, "⚠️ Envoie un message texte ou une note vocale pour modifier la vidéo.");
-        return;
-      }
-      await triggerAction(env, "revise_video", {
-        video_id: videoId,
-        feedback_text: rawText,
-        voice_file_id: att.voiceFileId,
-      });
-      const kind = att.voiceFileId ? "🎤 Note vocale" : "✍️ Correction texte";
-      await tgSend(env, `🛠️ ${kind} reçue pour <code>[VID:${escapeHtml(videoId)}]</code>.\nJe retravaille la vidéo !`);
-      return;
-    }
-  }
-
-  // Check Telegram 20 MB Bot API file size limit for uploaded videos or script documents
+  // Check Telegram 20 MB Bot API file size limit first
   if (att.rushFileId && att.rushSize > 20 * 1024 * 1024) {
     await tgSend(
       env,
@@ -1327,6 +1514,162 @@ async function handleMessage(msg, env) {
       "⚠️ Ce document dépasse <b>20 Mo</b> (limite Telegram Bot API). Envoie une version allégée ou colle le texte directement."
     );
     return;
+  }
+
+  // Reply to an existing [VID:...] takes priority (supports photos, albums, voices, text)
+  const replyParent = msg.reply_to_message;
+  if (replyParent) {
+    const sourceText = `${replyParent.text || ""}\n${replyParent.caption || ""}`;
+    const match = sourceText.match(/\[VID:([a-zA-Z0-9_-]+)\]/);
+    if (match) {
+      const videoId = match[1];
+      let revSession = await getRevSession(env, chatId);
+      if (!revSession || revSession.video_id !== videoId) {
+        await clearRevSession(env, chatId);
+        revSession = emptyRevSession(videoId);
+      }
+      if (att.mediaFileId) {
+        await saveRevAsset(env, chatId, att.msgId, {
+          file_id: att.mediaFileId,
+          caption: rawText.slice(0, 240),
+          filename: att.filename,
+          mime: att.mime,
+          ts: Date.now(),
+        });
+      }
+      if (rawText && !revSession.feedback_texts.includes(rawText)) {
+        revSession.feedback_texts.push(rawText);
+      }
+      if (att.voiceFileId && !revSession.voice_file_ids.includes(att.voiceFileId)) {
+        revSession.voice_file_ids.push(att.voiceFileId);
+      }
+      await saveRevSession(env, chatId, revSession);
+
+      if (att.mediaGroupId) {
+        if (env.BOT_STATE) {
+          const ackKey = `mg_ack:${att.mediaGroupId}`;
+          const already = await env.BOT_STATE.get(ackKey);
+          if (already) return;
+          await env.BOT_STATE.put(ackKey, "1", { expirationTtl: 120 });
+          await new Promise((r) => setTimeout(r, 1100));
+        }
+        const latestRev = (await getRevSession(env, chatId)) || revSession;
+        const latestAssets = await listRevAssets(env, chatId);
+        await tgSend(env, summarizeRevSessionHtml(latestRev, latestAssets), {
+          reply_markup: buildRevSessionKeyboard(),
+        });
+        return;
+      }
+
+      if (rawText || att.voiceFileId) {
+        const revAssets = await listRevAssets(env, chatId);
+        await createRevisionBriefAndTrigger(env, chatId, videoId, {
+          feedbackText: revSession.feedback_texts.join("\n"),
+          voiceFileIds: revSession.voice_file_ids,
+          feedbackImages: revAssets,
+        });
+        const parts = [];
+        if (revAssets.length) parts.push(`${revAssets.length} capture(s)`);
+        if (revSession.voice_file_ids.length) parts.push(`${revSession.voice_file_ids.length} vocal(aux)`);
+        if (revSession.feedback_texts.length) parts.push("texte");
+        await tgSend(
+          env,
+          `🛠️ Correction reçue (${parts.join(" + ")}) pour <code>[VID:${escapeHtml(videoId)}]</code>.\n⏳ Je retravaille la vidéo !`
+        );
+        return;
+      }
+
+      const revAssets = await listRevAssets(env, chatId);
+      if (revAssets.length) {
+        await tgSend(env, summarizeRevSessionHtml(revSession, revAssets), {
+          reply_markup: buildRevSessionKeyboard(),
+        });
+      } else {
+        await tgSend(env, "⚠️ Envoie une capture d'écran 📸, un texte ✍️ ou une note vocale 🎤 pour modifier la vidéo.");
+      }
+      return;
+    }
+  }
+
+  if (/^\/cancel\b/i.test(rawText) || rawText === "❌ Annuler") {
+    await clearRevSession(env, chatId);
+    await clearProject(env, chatId, true);
+    await tgSend(env, "🧹 Dossier vidé et demande annulée. Quand tu es prêt, envoie ton message ou clique <b>🎬 Menu Formats</b>.");
+    return;
+  }
+
+  const isGlobalNavOrFormatCmd =
+    /^\/(start|menu|help|status|new_news|news|new_concept|concept|chibi|story3d|pop|docu|saas|montage)\b/i.test(rawText) ||
+    rawText === "🎬 Menu Formats" ||
+    rawText === "📊 Statut";
+
+  // Active screenshot/multimedia revision session (isolated from asset:<chatId>:*)
+  const activeRev = isGlobalNavOrFormatCmd ? null : await getRevSession(env, chatId);
+  if (activeRev) {
+    if (!att.mediaFileId && !att.voiceFileId && (/^\/go\b/i.test(rawText) || /^(lance|applique|appliquer|g[ée]n[èe]re|go|vas-y|c'est bon)\b/i.test(rawText))) {
+      const revAssets = await listRevAssets(env, chatId);
+      if (!revAssets.length && !activeRev.feedback_texts.length && !activeRev.voice_file_ids.length) {
+        await tgSend(env, "⚠️ Envoie d'abord au moins une capture 📸, un texte ✍️ ou une note vocale 🎤.");
+        return;
+      }
+      await createRevisionBriefAndTrigger(env, chatId, activeRev.video_id, {
+        feedbackText: activeRev.feedback_texts.join("\n"),
+        voiceFileIds: activeRev.voice_file_ids,
+        feedbackImages: revAssets,
+      });
+      await tgSend(
+        env,
+        `🛠️ <b>Modification lancée pour</b> <code>[VID:${escapeHtml(activeRev.video_id)}]</code> ` +
+          `(${revAssets.length} capture(s), ${activeRev.voice_file_ids.length} vocal(aux)).\n⏳ Suivi en direct ci-dessous.`
+      );
+      return;
+    }
+
+    if (att.mediaFileId) {
+      await saveRevAsset(env, chatId, att.msgId, {
+        file_id: att.mediaFileId,
+        caption: rawText.slice(0, 240),
+        filename: att.filename,
+        mime: att.mime,
+        ts: Date.now(),
+      });
+    }
+    if (rawText && !activeRev.feedback_texts.includes(rawText)) {
+      activeRev.feedback_texts.push(rawText);
+    }
+    if (att.voiceFileId && !activeRev.voice_file_ids.includes(att.voiceFileId)) {
+      activeRev.voice_file_ids.push(att.voiceFileId);
+    }
+    await saveRevSession(env, chatId, activeRev);
+
+    if (att.mediaGroupId && env.BOT_STATE) {
+      const ackKey = `mg_ack:${att.mediaGroupId}`;
+      const already = await env.BOT_STATE.get(ackKey);
+      if (already) return;
+      await env.BOT_STATE.put(ackKey, "1", { expirationTtl: 120 });
+      await new Promise((r) => setTimeout(r, 1100));
+    }
+
+    const latestRev = (await getRevSession(env, chatId)) || activeRev;
+    const latestAssets = await listRevAssets(env, chatId);
+    await tgSend(env, summarizeRevSessionHtml(latestRev, latestAssets), {
+      reply_markup: buildRevSessionKeyboard(),
+    });
+    return;
+  }
+
+  // Save incoming image atomically right away (even before album debounce) for normal project
+  if (att.mediaFileId) {
+    await saveProjectAsset(env, chatId, att.msgId, {
+      file_id: att.mediaFileId,
+      kind: att.assetKind || "screenshot",
+      caption: rawText.slice(0, 240),
+      filename: att.filename,
+      mime: att.mime,
+      width: att.width,
+      height: att.height,
+      ts: Date.now(),
+    });
   }
 
   // Album handling: merge caption/text and send ONE consolidated reply after 1.1s
