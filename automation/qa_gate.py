@@ -456,6 +456,7 @@ VÉRIFIE CES 8 POINTS STRICTS :
 
 CONVENTIONS NORMALES DE LA CHARTE (NE PAS SIGNALER COMME ANOMALIE) :
 - Les sous-titres tout en bas s'affichent dynamiquement par tranches de 2 à 3 mots parlés (c'est NORMAL sur une capture fixe qu'une phrase ne soit pas complète tout en bas).
+- Une scène `window` multi-panneaux (`panels` à 2 outils, ex: Photopea puis Inkscape, ou DaVinci puis Blender) bascule d'un outil à l'autre au milieu de la scène : sur la capture fixe de la planche, un seul des deux panneaux est visible à cet instant, et ce n'est PAS une erreur.
 - En mode `news`, le grand chiffre ou l'année en haut (`2026`, `238M`) au-dessus du journal `Le Quotidien Tech`, ainsi que le tampon rouge (`CRITIQUE`, `PATCHÉ`) sur les fiches Dossier font partie du design normal.
 - En mode `concept`, les vignettes blanches peuvent contenir une icône vectorielle générique si aucune marque spécifique n'est concernée.
 

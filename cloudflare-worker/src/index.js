@@ -694,10 +694,11 @@ async function callGeminiBrain(env, systemPrompt, history, userTurn) {
     new Set(
       [
         envModel,
+        "gemini-4-hydrogen",
+        "gemini-3.1-pro-preview",
         "gemini-3-flash-preview",
         "gemini-3.5-flash-lite",
         "gemini-3.1-flash-lite",
-        "gemini-4-hydrogen",
       ].filter(Boolean)
     )
   );
@@ -717,6 +718,7 @@ async function callGeminiBrain(env, systemPrompt, history, userTurn) {
         {
           method: "POST",
           headers: { "Content-Type": "application/json" },
+          signal: AbortSignal.timeout(12000),
           body: JSON.stringify({
             systemInstruction: { parts: [{ text: systemPrompt }] },
             contents,

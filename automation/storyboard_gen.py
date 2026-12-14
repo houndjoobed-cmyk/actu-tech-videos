@@ -16,7 +16,7 @@ from pydantic import ValidationError
 
 from automation.schema import VideoMode, VideoStoryboard, build_outro_scene
 
-DEFAULT_MODEL = os.environ.get("GEMINI_MODEL", "").strip() or "gemini-3-flash-preview"
+DEFAULT_MODEL = os.environ.get("GEMINI_MODEL", "").strip() or "gemini-4-hydrogen"
 
 PHONETIC_GUIDE = """
 RÈGLES OBLIGATOIRES D'ORTHOGRAPHE ET DE VOIX OFF (`display` et `tts`) :
@@ -291,6 +291,11 @@ def _recent_topics_summary(history: dict[str, Any], limit: int = 40) -> list[str
     return out
 
 
+def _is_quota_error(exc: Exception) -> bool:
+    msg = str(exc).lower()
+    return any(m in msg for m in ("429", "resource_exhausted", "exceeded your current quota", "quota"))
+
+
 def _is_transient_gemini_error(exc: Exception) -> bool:
     msg = str(exc)
     markers = (
@@ -322,11 +327,11 @@ def _call_gemini_with_retry(
         if m and m not in models:
             models.append(m)
     for fb in (
+        "gemini-4-hydrogen",
+        "gemini-3.1-pro-preview",
         "gemini-3-flash-preview",
         "gemini-3.5-flash-lite",
         "gemini-3.1-flash-lite",
-        "gemini-4-hydrogen",
-        "gemini-3.5-flash",
     ):
         if fb not in models:
             models.append(fb)
@@ -357,6 +362,12 @@ def _call_gemini_with_retry(
                     )
                     break
                 if idx > 0 and ("404" in msg or "NOT_FOUND" in msg):
+                    break
+                if _is_quota_error(exc):
+                    print(
+                        f"[storyboard_gen] Quota exhausted on {model_name} (429), switching immediately...",
+                        flush=True,
+                    )
                     break
                 if _is_transient_gemini_error(exc) and attempt < max_attempts - 1:
                     delay = delays[min(attempt, len(delays) - 1)]
