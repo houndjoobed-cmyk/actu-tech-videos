@@ -791,9 +791,9 @@
       "topic": "C'est quoi le RAG pour connecter une IA à tes documents",
       "title": "C'est quoi le RAG pour connecter l'IA à tes documents ? #Shorts",
       "version": 4,
-      "status": "pending_approval",
+      "status": "published",
       "created_at": "2026-12-14T17:00:00.000000+00:00",
-      "updated_at": "2026-12-14T19:33:19.459939+00:00",
+      "updated_at": "2026-12-14T19:39:25.580811+00:00",
       "topic_id": "rag-ai",
       "stats": {
         "duration_sec": 30.07,
@@ -818,21 +818,21 @@
       "publish_results": {
         "youtube": {
           "status": "published",
-          "id": "AmrQ5xJNrOI",
-          "url": "https://youtube.com/shorts/AmrQ5xJNrOI"
+          "id": "AKYjZdqC9U8",
+          "url": "https://youtube.com/shorts/AKYjZdqC9U8"
         },
         "facebook": {
           "status": "published",
-          "id": "1638938008002092",
-          "url": "https://www.facebook.com/reel/1638938008002092"
+          "id": "1929547284549888",
+          "url": "https://www.facebook.com/reel/1929547284549888"
         },
         "instagram": {
           "status": "published",
-          "id": "17981466972152527"
+          "id": "18178961890473601"
         },
         "tiktok": {
-          "status": "draft_inbox",
-          "id": "v_inbox_file~v2.7719207133002319894"
+          "status": "skipped",
+          "reason": "Secrets TikTok non configurés"
         }
       },
       "last_feedback": "Sur la première scène tu parles de chatgpt et de Claude mais je ne voie que le logo de Anthropic corrige ça."
