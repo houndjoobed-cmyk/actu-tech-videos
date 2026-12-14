@@ -751,6 +751,39 @@
         ],
         "mean_volume_db": -17.3
       }
+    },
+    {
+      "video_id": "20261214-140000-chi",
+      "mode": "chibi",
+      "topic": "Instructions par note vocale",
+      "title": "Corriger et souligner le tarif dans la vidéo #Shorts",
+      "version": 1,
+      "status": "pending_approval",
+      "created_at": "2026-12-14T14:00:00.000000+00:00",
+      "updated_at": "2026-12-14T13:28:30.615346+00:00",
+      "stats": {
+        "duration_sec": 14.97,
+        "size_mb": 1.89,
+        "frames": 448,
+        "elapsed_sec": 20.8,
+        "tts_engine": "edge-tts (fr-FR-RemyMultilingualNeural)",
+        "render_engine": "html-gsap-chibi",
+        "qa_sheet_path": "/home/circleci/project/output/qa_sheet.jpg"
+      },
+      "qa": {
+        "passed": false,
+        "score": 4,
+        "auto_retried": true,
+        "auto_fixed": [],
+        "blocking": [
+          "Point 4 : Présence de texte anglais non intentionnel ('Telegram • Capture') dans l'interface de la scène s03.",
+          "Point 7 : Faute d'orthographe ou formulation bizarre sur s02 ('Ancien tarif barré' écrit à la main au-dessus du bloc ou texte 'Souligné requis - Souligner proprement les 67 euros.')"
+        ],
+        "warnings": [
+          "Le rendu général est propre et respecte l'esprit chibi d'Actu Tech, mais les éléments en anglais et les petits bugs textuels bloquent la validation."
+        ],
+        "mean_volume_db": -17.2
+      }
     }
   ]
 }
