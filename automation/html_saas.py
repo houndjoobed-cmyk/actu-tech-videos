@@ -60,8 +60,15 @@ def build_saas_html(
     if not gsap_uri:
         raise FileNotFoundError("assets/vendor/gsap.min.js introuvable pour le rendu SaaS.")
 
-    user_media = str((storyboard.context_assets or {}).get("user_media_path") or "").strip()
-    shot_uri = _uri(pathlib.Path(user_media)) if user_media else ""
+    ctx = storyboard.context_assets or {}
+    ss_list = [
+        _uri(pathlib.Path(str(it.get("path"))))
+        for it in (ctx.get("user_screenshots") or [])
+        if isinstance(it, dict) and it.get("path")
+    ]
+    ss_list = [u for u in ss_list if u]
+    user_media = str(ctx.get("user_media_path") or "").strip()
+    shot_uri = _uri(pathlib.Path(user_media)) if user_media else (ss_list[0] if ss_list else "")
     if not shot_uri:
         m_url = re.search(r"https?://[^\s<>\"]+", storyboard.topic or "")
         if m_url:
@@ -113,15 +120,23 @@ def build_saas_html(
     master.to('#{sid}-sw', {{ background: '#22C55E', duration: 0.22 }}, {sc_start:.4f} + 0.72);
     master.to('#{sid}-kn', {{ x: 42, duration: 0.22, ease: 'back.out(1.8)' }}, {sc_start:.4f} + 0.72);""")
 
-        elif idx == 0 and shot_uri:
+        elif (idx == 0 and shot_uri) or (d.get("screenshot_index") is not None and ss_list):
+            chosen_shot = shot_uri
+            if d.get("screenshot_index") is not None and ss_list:
+                try:
+                    si = int(d.get("screenshot_index"))
+                    if 1 <= si <= len(ss_list):
+                        chosen_shot = ss_list[si - 1]
+                except (TypeError, ValueError):
+                    pass
             scene_divs.append(f"""
-  <section class="scene env-dark" id="scene-{sid}">
+  <section class="scene {env_cls}" id="scene-{sid}">
     <div class="orb orb1"></div><div class="orb orb2"></div>
     <div class="center-col">
       <div class="saas-kicker">{kicker}</div>
       <div class="saas-title">{t_txt}<span class="laser-line" id="{sid}-laser"></span></div>
       <div class="glass-card" id="{sid}-shot" style="margin-top:26px; padding:12px; max-width:{'760px' if is_land else '620px'};">
-        <img src="{html.escape(shot_uri)}" style="width:100%; max-height:{'320px' if is_land else '420px'}; object-fit:cover; border-radius:14px; display:block;" alt=""/>
+        <img src="{html.escape(chosen_shot)}" style="width:100%; max-height:{'320px' if is_land else '420px'}; object-fit:cover; border-radius:14px; display:block;" alt=""/>
       </div>
     </div>
   </section>""")

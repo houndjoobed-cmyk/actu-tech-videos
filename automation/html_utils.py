@@ -133,17 +133,41 @@ def _prepare_news_media(storyboard: VideoStoryboard, work_dir: pathlib.Path) -> 
     """Load user media first (if supplied) then AI/Pexels/Wikimedia photos for each visual scene."""
     media_dir = work_dir / "media"
     media_dir.mkdir(parents=True, exist_ok=True)
+    ctx = storyboard.context_assets or {}
     loaded: dict[str, np.ndarray] = {}
     budget = 8
 
-    user_media = str((storyboard.context_assets or {}).get("user_media_path") or "").strip()
-    if user_media:
-        up = pathlib.Path(user_media)
-        if up.is_file():
+    screenshots = [
+        item.get("path") for item in (ctx.get("user_screenshots") or [])
+        if isinstance(item, dict) and item.get("path")
+    ]
+    if not screenshots:
+        user_media = str(ctx.get("user_media_path") or "").strip()
+        if user_media:
+            screenshots = [user_media]
+
+    # Map explicit screenshot_index or assign first uploaded screenshot to s01
+    for sc in storyboard.scenes:
+        if sc.type == "outro":
+            continue
+        idx_val = sc.data.get("screenshot_index") if isinstance(sc.data, dict) else None
+        chosen = ""
+        if idx_val is not None and screenshots:
             try:
-                loaded["s01"] = np.array(Image.open(up).convert("RGB"))
-            except Exception:
+                i = int(idx_val)
+                if 1 <= i <= len(screenshots):
+                    chosen = str(screenshots[i - 1])
+            except (TypeError, ValueError):
                 pass
+        if not chosen and sc.id == "s01" and screenshots:
+            chosen = str(screenshots[0])
+        if chosen:
+            up = pathlib.Path(chosen)
+            if up.is_file():
+                try:
+                    loaded[sc.id] = np.array(Image.open(up).convert("RGB"))
+                except Exception:
+                    pass
 
     for sc in storyboard.scenes:
         if sc.type == "outro" or sc.id in loaded:

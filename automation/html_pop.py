@@ -83,8 +83,15 @@ def build_pop_html(
     if not gsap_uri:
         raise FileNotFoundError("assets/vendor/gsap.min.js introuvable pour le rendu Pop.")
 
-    user_media = str((storyboard.context_assets or {}).get("user_media_path") or "").strip()
-    user_media_uri = _uri(pathlib.Path(user_media)) if user_media else ""
+    ctx = storyboard.context_assets or {}
+    ss_list = [
+        _uri(pathlib.Path(str(it.get("path"))))
+        for it in (ctx.get("user_screenshots") or [])
+        if isinstance(it, dict) and it.get("path")
+    ]
+    ss_list = [u for u in ss_list if u]
+    user_media = str(ctx.get("user_media_path") or "").strip()
+    user_media_uri = _uri(pathlib.Path(user_media)) if user_media else (ss_list[0] if ss_list else "")
 
     scene_divs: list[str] = []
     scene_events: dict[str, list[tuple[float, str, float]]] = {}

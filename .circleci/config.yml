@@ -3,12 +3,15 @@ version: 2.1
 parameters:
   action:
     type: enum
-    enum: ["none", "generate", "revise", "publish", "reject"]
+    enum: ["none", "generate", "revise", "publish", "reject", "analyze_reference"]
     default: "none"
   mode:
     type: enum
     enum: ["news", "concept", "chibi", "story3d", "pop", "docu", "saas", "montage"]
     default: "news"
+  brief_id:
+    type: string
+    default: ""
   topic:
     type: string
     default: ""
@@ -145,6 +148,7 @@ jobs:
           no_output_timeout: 15m
           environment:
             PARAM_MODE: << pipeline.parameters.mode >>
+            PARAM_BRIEF_ID: << pipeline.parameters.brief_id >>
             PARAM_TOPIC: << pipeline.parameters.topic >>
             PARAM_TOPIC_B64: << pipeline.parameters.topic_b64 >>
             PARAM_MEDIA_ID: << pipeline.parameters.media_file_id >>
@@ -153,11 +157,13 @@ jobs:
             PARAM_VOICE_ID: << pipeline.parameters.voice_file_id >>
             PARAM_ASPECT: << pipeline.parameters.aspect >>
             IMAGE_API_URL: https://actu-tech-telegram-webhook.houndjoobed.workers.dev/ai/image
+            BRIEF_API_URL: https://actu-tech-telegram-webhook.houndjoobed.workers.dev/brief
           command: |
             python - \<< 'PY'
             import base64, json, os, subprocess
 
             mode = os.environ.get("PARAM_MODE") or "news"
+            brief_id = os.environ.get("PARAM_BRIEF_ID", "").strip()
             topic_b64 = os.environ.get("PARAM_TOPIC_B64", "").strip()
             topic = os.environ.get("PARAM_TOPIC", "").strip()
             if topic_b64:
@@ -168,6 +174,7 @@ jobs:
 
             cmd = ["python", "-m", "automation.cli", "generate", "--mode", mode, "--topic", topic]
             for flag, val in [
+                ("--brief-id", brief_id),
                 ("--media-file-id", os.environ.get("PARAM_MEDIA_ID", "").strip()),
                 ("--rush-file-id", os.environ.get("PARAM_RUSH_ID", "").strip()),
                 ("--rush-url", rush_url),
@@ -372,6 +379,45 @@ jobs:
             PY
       - notify_on_fail
 
+  analyze_reference:
+    docker:
+      - image: cimg/python:3.11
+    resource_class: small
+    steps:
+      - setup_python
+      - run:
+          name: Install FFmpeg for reference analysis
+          command: |
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends ffmpeg
+      - run:
+          name: Analyze reference video with Gemini Multimodal
+          no_output_timeout: 5m
+          environment:
+            PARAM_BRIEF_ID: << pipeline.parameters.brief_id >>
+            PARAM_RUSH_ID: << pipeline.parameters.rush_file_id >>
+            PARAM_RUSH_URL_B64: << pipeline.parameters.rush_url_b64 >>
+            BRIEF_API_URL: https://actu-tech-telegram-webhook.houndjoobed.workers.dev/brief
+          command: |
+            python - \<< 'PY'
+            import base64, os, subprocess
+
+            brief_id = os.environ.get("PARAM_BRIEF_ID", "").strip()
+            rush_id = os.environ.get("PARAM_RUSH_ID", "").strip()
+            rush_url_b64 = os.environ.get("PARAM_RUSH_URL_B64", "").strip()
+            rush_url = base64.b64decode(rush_url_b64).decode("utf-8", errors="replace").strip() if rush_url_b64 else ""
+
+            cmd = ["python", "-m", "automation.cli", "analyze-reference"]
+            if brief_id:
+                cmd.extend(["--brief-id", brief_id])
+            if rush_id:
+                cmd.extend(["--rush-file-id", rush_id])
+            if rush_url:
+                cmd.extend(["--rush-url", rush_url])
+            subprocess.run(cmd, check=True)
+            PY
+      - notify_on_fail
+
 workflows:
   generate_video:
     when:
@@ -396,3 +442,9 @@ workflows:
       equal: [reject, << pipeline.parameters.action >>]
     jobs:
       - reject
+
+  analyze_reference_video:
+    when:
+      equal: [analyze_reference, << pipeline.parameters.action >>]
+    jobs:
+      - analyze_reference

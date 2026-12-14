@@ -28,6 +28,38 @@ def _uri(path: pathlib.Path | None) -> str:
     return ""
 
 
+def _collect_asset_uris(ctx: dict[str, Any], key: str) -> list[str]:
+    uris: list[str] = []
+    for item in ctx.get(key) or []:
+        if not isinstance(item, dict):
+            continue
+        p_str = str(item.get("path") or "").strip()
+        u = _uri(pathlib.Path(p_str)) if p_str else ""
+        if u:
+            uris.append(u)
+    return uris
+
+
+def _pick_asset_uri(
+    index_val: Any,
+    uris: list[str],
+    cursor: list[int] | None = None,
+    fallback: str = "",
+) -> str:
+    if uris:
+        try:
+            idx_int = int(index_val)
+            if 1 <= idx_int <= len(uris):
+                return uris[idx_int - 1]
+        except (TypeError, ValueError):
+            pass
+        if cursor is not None:
+            chosen = uris[cursor[0] % len(uris)]
+            cursor[0] += 1
+            return chosen
+    return fallback
+
+
 def _parse_chibi_units(
     display: str,
     words: list[tuple[str, float, float]],
@@ -194,8 +226,14 @@ def build_chibi_html(
     logo_claude = _uri(fetch_brand_logo("anthropic", media_dir / "logo_anthropic.png"))
     logo_openai = _uri(fetch_brand_logo("openai", media_dir / "logo_openai.png"))
 
-    user_media = str((storyboard.context_assets or {}).get("user_media_path") or "").strip()
+    ctx = storyboard.context_assets or {}
+    user_media = str(ctx.get("user_media_path") or "").strip()
     user_media_uri = _uri(pathlib.Path(user_media)) if user_media else ""
+    screenshot_uris = _collect_asset_uris(ctx, "user_screenshots")
+    if not screenshot_uris and user_media_uri:
+        screenshot_uris = [user_media_uri]
+    icon_uris = _collect_asset_uris(ctx, "user_icons")
+    shot_cursor = [0]
 
     handle = str(brand.get("handle") or "@actutech.ia").lstrip("@")
     default_poses = ["present", "stop", "present", "magnifier", "shock", "wink", "point"]
@@ -357,6 +395,20 @@ def build_chibi_html(
             while len(c_titles) < 3:
                 c_titles.append("Fichiers bruts")
             svgs = [_SVG_PDF, _SVG_XLS, _SVG_PPT]
+            card_icons_html: list[str] = []
+            for ci in range(3):
+                raw_item = items[ci] if ci < len(items) and isinstance(items[ci], dict) else {}
+                custom_ic = _pick_asset_uri(
+                    raw_item.get("user_icon_index"),
+                    icon_uris,
+                    cursor=[ci] if icon_uris else None,
+                )
+                if custom_ic:
+                    card_icons_html.append(
+                        f'<img src="{html.escape(custom_ic)}" style="width:46px;height:46px;object-fit:contain;border-radius:10px;" alt=""/>'
+                    )
+                else:
+                    card_icons_html.append(svgs[ci])
             targets = d.get("targets") or ["Claude", "ChatGPT"]
             t1 = html.escape(str(targets[0])[:14])
             t2 = html.escape(str(targets[1] if len(targets) > 1 else "Agent IA")[:14])
@@ -387,9 +439,9 @@ def build_chibi_html(
       <path id="{sid}-p3" d="M575 128 C575 215, 430 215, 430 275" stroke="#5959D4" stroke-width="3.2" stroke-dasharray="260" stroke-dashoffset="260"/>
     </svg>
     <div style="position:absolute; top:226px; left:52px; right:52px; display:flex; justify-content:space-between;">
-      <div class="white-card" id="{sid}-c1" style="width:184px; padding:16px; display:flex; flex-direction:column; align-items:center; gap:8px;">{svgs[0]}<div style="font-size:18px; font-weight:800; text-align:center;">{c_titles[0]}</div></div>
-      <div class="white-card" id="{sid}-c2" style="width:184px; padding:16px; display:flex; flex-direction:column; align-items:center; gap:8px;">{svgs[1]}<div style="font-size:18px; font-weight:800; text-align:center;">{c_titles[1]}</div></div>
-      <div class="white-card" id="{sid}-c3" style="width:184px; padding:16px; display:flex; flex-direction:column; align-items:center; gap:8px;">{svgs[2]}<div style="font-size:18px; font-weight:800; text-align:center;">{c_titles[2]}</div></div>
+      <div class="white-card" id="{sid}-c1" style="width:184px; padding:16px; display:flex; flex-direction:column; align-items:center; gap:8px;">{card_icons_html[0]}<div style="font-size:18px; font-weight:800; text-align:center;">{c_titles[0]}</div></div>
+      <div class="white-card" id="{sid}-c2" style="width:184px; padding:16px; display:flex; flex-direction:column; align-items:center; gap:8px;">{card_icons_html[1]}<div style="font-size:18px; font-weight:800; text-align:center;">{c_titles[1]}</div></div>
+      <div class="white-card" id="{sid}-c3" style="width:184px; padding:16px; display:flex; flex-direction:column; align-items:center; gap:8px;">{card_icons_html[2]}<div style="font-size:18px; font-weight:800; text-align:center;">{c_titles[2]}</div></div>
     </div>
     <div style="position:absolute; top:468px; left:155px; width:410px; display:flex; justify-content:center; gap:20px;">
       <div class="white-card" style="padding:13px 22px; display:flex; align-items:center; gap:12px;">
@@ -486,7 +538,7 @@ def build_chibi_html(
 
         elif st == "window":
             target_url = str(d.get("url") or "").strip() or _extract_url_from_text(storyboard.topic)
-            shot_uri = user_media_uri
+            shot_uri = _pick_asset_uri(d.get("screenshot_index"), screenshot_uris, cursor=shot_cursor)
             if not shot_uri and target_url:
                 shot_path = capture_webpage_screenshot(target_url, media_dir / f"{sid}_web.png", 1272, 700)
                 shot_uri = _uri(shot_path)
@@ -541,6 +593,20 @@ def build_chibi_html(
             cmd_str = str(d.get("command") or "pip install markitdown && markitdown fichier.pdf").strip()[:48]
             out_str = html.escape(str(d.get("output") or "✓ Terminé en 0.4s • prêt pour ton IA")[:52])
             chips = d.get("chips") or ["PDF", "Excel", "Word", "Audio"]
+            chip_icons = [
+                f'<img src="{html.escape(icon_uris[ci % len(icon_uris)])}" style="width:22px;height:22px;object-fit:contain;border-radius:4px;" alt=""/>'
+                if icon_uris
+                else (
+                    '<span style="width:12px;height:12px;border-radius:3px;background:#EF4444;display:inline-block;"></span>'
+                    if ci == 0
+                    else (
+                        '<span style="width:12px;height:12px;border-radius:3px;background:#16A34A;display:inline-block;"></span>'
+                        if ci == 1
+                        else (_SVG_DOC if ci == 2 else _SVG_MIC)
+                    )
+                )
+                for ci in range(4)
+            ]
             scenes_html.append(f"""
   <section class="scene" id="scene-{sid}">
     <div class="dark-win" id="{sid}-term" style="position:absolute; top:156px; left:44px; width:632px;">
@@ -552,10 +618,10 @@ def build_chibi_html(
       </div>
     </div>
     <div style="position:absolute; top:456px; left:40px; right:40px; display:flex; justify-content:center; gap:12px;" id="{sid}-chips">
-      <div class="white-card chip-vec"><span style="width:12px;height:12px;border-radius:3px;background:#EF4444;display:inline-block;"></span>{html.escape(str(chips[0])[:10])}</div>
-      <div class="white-card chip-vec"><span style="width:12px;height:12px;border-radius:3px;background:#16A34A;display:inline-block;"></span>{html.escape(str(chips[1] if len(chips)>1 else 'CSV')[:10])}</div>
-      <div class="white-card chip-vec">{_SVG_DOC}{html.escape(str(chips[2] if len(chips)>2 else 'Doc')[:10])}</div>
-      <div class="white-card chip-vec">{_SVG_MIC}{html.escape(str(chips[3] if len(chips)>3 else 'Audio')[:10])}</div>
+      <div class="white-card chip-vec">{chip_icons[0]}{html.escape(str(chips[0])[:10])}</div>
+      <div class="white-card chip-vec">{chip_icons[1]}{html.escape(str(chips[1] if len(chips)>1 else 'CSV')[:10])}</div>
+      <div class="white-card chip-vec">{chip_icons[2]}{html.escape(str(chips[2] if len(chips)>2 else 'Doc')[:10])}</div>
+      <div class="white-card chip-vec">{chip_icons[3]}{html.escape(str(chips[3] if len(chips)>3 else 'Audio')[:10])}</div>
     </div>
   </section>""")
             for ti in range(12):

@@ -346,7 +346,12 @@ def send_video_for_approval(
     return resp.json()
 
 
-def download_file(file_id: str, dest_path: pathlib.Path, max_mb: int = 25) -> pathlib.Path:
+def download_file(
+    file_id: str,
+    dest_path: pathlib.Path,
+    max_mb: int = 25,
+    preserve_ext: bool = False,
+) -> pathlib.Path:
     """Download a Telegram file (voice note, photo, or <=20 MB video rush) using its file_id."""
     token, _ = _creds()
     meta_resp = requests.get(
@@ -356,6 +361,10 @@ def download_file(file_id: str, dest_path: pathlib.Path, max_mb: int = 25) -> pa
     )
     meta_resp.raise_for_status()
     file_path = meta_resp.json()["result"]["file_path"]
+    if preserve_ext:
+        real_ext = pathlib.Path(file_path).suffix.lower()
+        if real_ext and len(real_ext) <= 6:
+            dest_path = dest_path.with_suffix(real_ext)
     dest_path.parent.mkdir(parents=True, exist_ok=True)
     max_bytes = int(max_mb) * 1024 * 1024
     written = 0

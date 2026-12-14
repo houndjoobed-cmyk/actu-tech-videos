@@ -452,6 +452,41 @@ def _sanitize_payload_spelling(obj: Any) -> Any:
     return obj
 
 
+def _build_vision_asset_parts(
+    user_screenshots: list[dict[str, Any]],
+    user_icons: list[dict[str, Any]],
+) -> list[Any]:
+    """Convert user-uploaded screenshots and icons into compact multimodal JPEG parts for Gemini Vision."""
+    import io
+    from PIL import Image
+
+    parts: list[Any] = []
+    combined: list[tuple[str, dict[str, Any]]] = [
+        ("CAPTURE", item) for item in user_screenshots
+    ] + [
+        ("ICÔNE", item) for item in user_icons
+    ]
+    for kind_lbl, item in combined[:8]:
+        path_str = str(item.get("path") or "").strip()
+        if not path_str or not pathlib.Path(path_str).is_file():
+            continue
+        try:
+            with Image.open(path_str) as im:
+                rgb = im.convert("RGB")
+                rgb.thumbnail((512, 512))
+                buf = io.BytesIO()
+                rgb.save(buf, format="JPEG", quality=82)
+                img_bytes = buf.getvalue()
+            idx = item.get("index", 1)
+            cap = str(item.get("caption") or item.get("filename") or "").strip()
+            lbl = f"{kind_lbl} #{idx}" + (f" ({cap})" if cap else "")
+            parts.append(lbl)
+            parts.append(types.Part.from_bytes(data=img_bytes, mime_type="image/jpeg"))
+        except Exception as exc:
+            print(f"[storyboard_gen] Vision asset skipped ({path_str}): {exc}", flush=True)
+    return parts
+
+
 def _generate_json_with_retry(
     client: genai.Client,
     prompt: str,
@@ -462,15 +497,17 @@ def _generate_json_with_retry(
     enforce_brand_outro: bool = True,
     aspect_ratio: Literal["9:16", "16:9"] = "9:16",
     context_assets: dict[str, Any] | None = None,
+    media_parts: list[Any] | None = None,
 ) -> VideoStoryboard:
     now_iso = dt.datetime.now(dt.timezone.utc).isoformat()
     last_error = ""
     current_prompt = prompt
 
     for attempt in range(2):
+        contents: Any = [current_prompt, *media_parts] if media_parts else current_prompt
         resp = _call_gemini_with_retry(
             client=client,
-            contents=current_prompt,
+            contents=contents,
             config=types.GenerateContentConfig(
                 response_mime_type="application/json",
                 temperature=0.35 if attempt == 0 else 0.15,
@@ -524,6 +561,12 @@ def generate_storyboard(
     now = dt.datetime.now(dt.timezone.utc)
     video_id = now.strftime("%Y%m%d-%H%M%S") + f"-{mode[:3]}"
 
+    user_script = str(ctx.get("user_script") or "").strip()
+    creative_notes = str(ctx.get("creative_notes") or "").strip()
+    user_screenshots: list[dict[str, Any]] = list(ctx.get("user_screenshots") or [])
+    user_icons: list[dict[str, Any]] = list(ctx.get("user_icons") or [])
+    reference_spec = ctx.get("reference_spec") if isinstance(ctx.get("reference_spec"), dict) else None
+
     selected_topic, topic_id = pick_topic(mode, topics_cfg, history, topic_override)
     recent = _recent_topics_summary(history)
     aspect_ratio: Literal["9:16", "16:9"] = (
@@ -533,8 +576,8 @@ def generate_storyboard(
 
     sources: list[str] = []
     if mode == "news":
-        rss_direct = [] if selected_topic else _fetch_rss_headlines(limit=12)
-        if not selected_topic and len(rss_direct) >= 3:
+        rss_direct = [] if (selected_topic or user_script) else _fetch_rss_headlines(limit=12)
+        if not selected_topic and not user_script and len(rss_direct) >= 3:
             excluded = "\n".join(recent) if recent else "Aucun sujet précédent."
             rss_lines = [
                 f"{idx}. [{it['source']}] {it['title']} — {it['summary']} ({it['url']})"
@@ -564,15 +607,21 @@ def generate_storyboard(
         )
         topic_label = selected_topic or "Actualité IA & Tech du jour"
     elif mode == "chibi":
-        topic_label = selected_topic or "Outil open source indispensable pour gagner du temps avec l'IA"
+        topic_label = selected_topic or (user_script.splitlines()[0][:120] if user_script else "") or "Outil open source indispensable pour gagner du temps avec l'IA"
+        chibi_scene_rule = (
+            "- Durée & Structure (6 à 12 SCÈNES `s01..sNN`) : commence par `hook`, termine par `outro`, et choisis librement le meilleur enchaînement parmi `cards4`, `limitation`, `window`, `terminal`, `big_stat`, `grid` selon les moments du script ! Si plusieurs captures d'écran sont fournies, crée plusieurs scènes `window` (ou associe `screenshot_index` aux scènes adaptées)."
+            if user_script
+            else "- Types obligatoires dans l'ordre (`s01..s08`) : `s01`: `hook` (avec `hook_question`, `badge_text`, `left_title`, `left_sub`, `right_title`, `right_lines`, `old_value`, `new_value`, `counter_label`), `s02`: `cards4` (3 items + `targets`), `s03`: `limitation` (`struck_label`, `before_title`, `processor_label`, `processor_sub`, `after_title`, `badge_text`), `s04`: `window` (`url` GitHub/site si pertinent, `repo_title`, `badge_text`, `rail_step: 1`), `s05`: `terminal` (`command`, `output`, `chips`, `rail_step: 2`), `s06`: `big_stat` (`table_title`, `left_title`, `left_value`, `left_sub`, `right_title`, `right_value`, `right_sub`, `rail_step: 2`), `s07`: `grid` (`code_lines`, `badge_text`, `rail_step: 3`), `s08`: `outro` (`cta_keyword`, `dm1`, `dm2`)."
+        )
         context_block = (
             f"MODE : TUTO OUTIL / SCRIPT STYLE @GREGOIRE.LA (BLUEPRINT + AVATAR CHIBI + PILULES INDIGO)\n"
             f"Sujet / Outil demandé : « {topic_label} ».\n"
-            "CONSIGNES STRICTES POUR `chibi` (EXACTEMENT 8 SCÈNES : s01..s08) :\n"
-            "- Tutoiement dynamique, phrases orales rapides et concrètes (8 à 20 mots par scène).\n"
+            "CONSIGNES DU FORMAT `chibi` :\n"
+            "- Tutoiement dynamique, phrases orales rapides et concrètes (8 à 22 mots par scène).\n"
             "- DANS `display`, encadre 1 à 2 mots ou expressions clés par scène avec des accolades `{...}` (ex: `{gratuit}`, `{open source}`, `{50 dossiers}`, `{DOC}`) pour faire popper les badges indigo !\n"
-            "- Types obligatoires dans l'ordre : `s01`: `hook` (avec `hook_question`, `badge_text`, `left_title`, `left_sub`, `right_title`, `right_lines`, `old_value`, `new_value`, `counter_label`), `s02`: `cards4` (3 items + `targets`), `s03`: `limitation` (`struck_label`, `before_title`, `processor_label`, `processor_sub`, `after_title`, `badge_text`), `s04`: `window` (`url` GitHub/site si pertinent, `repo_title`, `badge_text`, `rail_step: 1`), `s05`: `terminal` (`command`, `output`, `chips`, `rail_step: 2`), `s06`: `big_stat` (`table_title`, `left_title`, `left_value`, `left_sub`, `right_title`, `right_value`, `right_sub`, `rail_step: 2`), `s07`: `grid` (`code_lines`, `badge_text`, `rail_step: 3`), `s08`: `outro` (`cta_keyword`, `dm1`, `dm2`).\n"
-            "- Dans `s01.data.rail_labels`, mets 3 labels très courts (ex: [\"l'outil\", \"la démo\", \"ton script\"])."
+            f"{chibi_scene_rule}\n"
+            "- Varie les poses Chibi dans `data.chibi_pose` (`present`, `stop`, `magnifier`, `shock`, `wink`, `point`) selon l'émotion de la phrase.\n"
+            "- Dans `s01.data.rail_labels`, mets 3 labels très courts (ex: [\"l'outil\", \"la démo\", \"en action\"])."
         )
     elif mode == "story3d":
         topic_label = selected_topic or "Que se passe-t-il si tu débranches Internet pendant 24 heures ?"
@@ -628,10 +677,51 @@ def generate_storyboard(
         )
         topic_label = selected_topic
 
+    extra_directives: list[str] = []
+    if user_script:
+        extra_directives.append(
+            "SCRIPT FOURNI PAR L'UTILISATEUR (MODE FIDÈLE + SAVOIR-FAIRE CRÉATIF — NE SOIS PAS CARRÉ) :\n"
+            f"«««\n{user_script}\n»»»\n"
+            "RÈGLES CRÉATIVES ESSENTIELLES SUR CE SCRIPT :\n"
+            "1. RESPECT FIDÈLE : garde le fil logique, les idées, les faits, les noms d'outils et les phrases marquantes de ce script sans le trahir ni changer le sujet.\n"
+            "2. NE SOIS PAS RIGIDE / CARRÉ : ne te contente pas de découper platement le texte ! Injecte TOUT le savoir-faire du format "
+            f"`{mode}` : transforme les chiffres en `big_stat`/compteurs, les étapes/outils en `cards4`/terminaux, les comparaisons en `versus`/`limitation`, "
+            "les interfaces en `window`, et ajoute de courtes transitions orales fluides si une phrase en a besoin.\n"
+            "3. Pense visuel & animations : chaque scène doit déclencher de vraies micro-animations adaptées à ce qui est dit."
+        )
+    if creative_notes:
+        extra_directives.append(f"NOTES ET ENVIES CRÉATIVES DE L'UTILISATEUR :\n« {creative_notes} »")
+    if user_screenshots or user_icons:
+        ss_desc = "\n".join(
+            f"- CAPTURE #{s['index']} ({s.get('filename', '')}) : {s.get('caption') or 'capture écran fournie ci-jointe'}"
+            for s in user_screenshots
+        ) or "Aucune capture."
+        ic_desc = "\n".join(
+            f"- ICÔNE #{ic['index']} ({ic.get('filename', '')}) : {ic.get('caption') or 'icône/logo fourni ci-joint'}"
+            for ic in user_icons
+        ) or "Aucune icône."
+        extra_directives.append(
+            "MÉDIAS RÉELS ENVOYÉS PAR L'UTILISATEUR (TU LES VOIS EN IMAGES CI-JOINTES) :\n"
+            f"Captures d'écran disponibles :\n{ss_desc}\n"
+            f"Icônes / logos disponibles :\n{ic_desc}\n"
+            "UTILISATION OBLIGATOIRE : place chaque capture pertinente via `data.screenshot_index` (1..N) sur les scènes `window` (ou `hook` / `grid` / `big_stat`), "
+            "et associe les icônes sur les items de `cards4` via `user_icon_index` (1..M) !"
+        )
+    if reference_spec:
+        extra_directives.append(
+            "MODÈLE VIDÉO ANALYSÉ À REPRODUIRE (FICHE STYLE) :\n"
+            f"- Résumé style : {reference_spec.get('style_summary_fr', '')}\n"
+            f"- Rythme / Pacing : {reference_spec.get('pacing', '')}\n"
+            f"- Playbook visuel : {reference_spec.get('visual_playbook', '')}"
+        )
+
+    directives_block = ("\n\n" + "\n\n".join(extra_directives)) if extra_directives else ""
+    media_parts = _build_vision_asset_parts(user_screenshots, user_icons)
+
     prompt = f"""Tu es le scénariste et directeur artistique de la chaîne « {brand['brand_name']} ».
 Crée un storyboard JSON complet pour une vidéo courte en français ({aspect_ratio}).
 
-{context_block}
+{context_block}{directives_block}
 
 {PHONETIC_GUIDE}
 
@@ -679,6 +769,7 @@ RÈGLES DE QUALITÉ FINALES :
         enforce_brand_outro=enforce_outro,
         aspect_ratio=aspect_ratio,
         context_assets=ctx,
+        media_parts=media_parts or None,
     )
     if sources and not sb.social.sources:
         sb.social.sources = sources

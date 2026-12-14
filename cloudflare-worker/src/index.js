@@ -1,16 +1,18 @@
 const MODE_META = {
-  news: { label: "Actu Cinéma", icon: "📰", need: "Envoie le sujet d'actu (texte, vocal 🎤 ou photo), ou clique sur <b>Sujet auto</b> (RSS du jour)." },
-  concept: { label: "Concept UI", icon: "🧠", need: "Quel concept tech dois-je expliquer ? (ou clique sur <b>Sujet auto</b>)." },
-  chibi: { label: "Tuto Chibi", icon: "🧑‍💻", need: "Donne le nom de l'outil / lien GitHub / sujet du tuto (tu peux aussi joindre une capture d'écran 📸)." },
-  story3d: { label: "Story 3D Cutaway", icon: "🧊", need: "Quelle histoire ou question « Que se passe-t-il si… » veux-tu en 3D ? (ou clique sur <b>Sujet auto</b>)." },
-  pop: { label: "Pop Mascotte", icon: "💥", need: "Quel sujet veux-tu vulgariser en style Pop + Mascotte ? (ou clique sur <b>Sujet auto</b>)." },
-  docu: { label: "Docu Éditorial", icon: "🏛️", need: "Quel sujet documentaire veux-tu traiter (chiffres, contexte ou photo optionnelle) ?" },
-  saas: { label: "Produit SaaS", icon: "✨", need: "Décris ton application/service (+ logo ou capture d'écran optionnelle 📸) et choisis le format ci-dessous." },
-  montage: { label: "Studio Montage", icon: "✂️", need: "Envoie ta <b>vidéo brute (rush)</b> ici (max 20 Mo sur Telegram, ou un lien Google Drive public) avec tes consignes optionnelles." },
+  news: { label: "Actu Cinéma", icon: "📰", need: "Envoie le sujet d'actu (texte, vocal 🎤, captures 📸 ou script), ou clique sur ⚡ <b>Sujet auto</b>." },
+  concept: { label: "Concept UI", icon: "🧠", need: "Quel concept tech dois-je expliquer ? (texte, script, captures 📸 ou ⚡ <b>Sujet auto</b>)." },
+  chibi: { label: "Tuto Chibi", icon: "🧑‍💻", need: "Envoie ton script, le nom de l'outil / lien GitHub, plus tes captures d'écran 📸 et icônes ! Je respecte ton script tout en ajoutant les animations Chibi." },
+  story3d: { label: "Story 3D Cutaway", icon: "🧊", need: "Quelle histoire ou question « Que se passe-t-il si… » veux-tu en 3D ? (script, captures ou ⚡ <b>Sujet auto</b>)." },
+  pop: { label: "Pop Mascotte", icon: "💥", need: "Quel sujet ou script veux-tu vulgariser en style Pop + Mascotte ? (captures et icônes bienvenues 📸)." },
+  docu: { label: "Docu Éditorial", icon: "🏛️", need: "Quel sujet documentaire ou script veux-tu traiter (chiffres, contexte, captures 📸) ?" },
+  saas: { label: "Produit SaaS", icon: "✨", need: "Décris ton application/service ou envoie ton script (+ captures/logo 📸) et choisis le ratio ci-dessous." },
+  montage: { label: "Studio Montage", icon: "✂️", need: "Envoie ta <b>vidéo brute (rush)</b> ici (max 20 Mo sur Telegram, ou un lien Google Drive public) avec tes consignes." },
 };
 
 const BOT_COMMANDS = [
   { command: "menu", description: "🎬 Ouvrir le menu visuel des 8 formats" },
+  { command: "dossier", description: "📦 Voir le dossier projet en cours" },
+  { command: "go", description: "🚀 Lancer la vidéo du dossier en cours" },
   { command: "news", description: "📰 Actu Tech & Cyber (Docu Cinéma)" },
   { command: "concept", description: "🧠 Explication Concept (Apple UI)" },
   { command: "chibi", description: "🧑‍💻 Tuto Outil / GitHub (Blueprint + Chibi)" },
@@ -20,20 +22,32 @@ const BOT_COMMANDS = [
   { command: "saas", description: "✨ Motion Design Produit / SaaS" },
   { command: "montage", description: "✂️ Studio Montage (Rush vidéo réel)" },
   { command: "status", description: "📊 Statut du pipeline cloud" },
-  { command: "cancel", description: "❌ Annuler la demande en cours" },
+  { command: "cancel", description: "❌ Vider le dossier / annuler" },
 ];
 
 const PERSISTENT_KEYBOARD = {
-  keyboard: [[{ text: "🎬 Menu Formats" }], [{ text: "📊 Statut" }, { text: "❌ Annuler" }]],
+  keyboard: [
+    [{ text: "🎬 Menu Formats" }, { text: "📦 Dossier en cours" }],
+    [{ text: "📊 Statut" }, { text: "❌ Annuler" }],
+  ],
   resize_keyboard: true,
   is_persistent: true,
 };
 
+const PROJECT_TTL = 21600;
+const BRIEF_TTL = 86400;
+const HISTORY_TTL = 86400;
+
 export default {
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
+
     if (url.pathname === "/ai/image") {
       return handleAiImage(request, env);
+    }
+
+    if (url.pathname.startsWith("/brief/")) {
+      return handleBriefRoutes(request, env, url);
     }
 
     if (request.method === "GET" && url.pathname === "/terms") {
@@ -59,7 +73,7 @@ export default {
     }
 
     if (request.method === "GET") {
-      return new Response("Actu Tech Telegram Webhook OK (8 formats + Menu)", { status: 200 });
+      return new Response("Actu Tech Telegram Webhook OK (IA Brain + 8 formats + Reference)", { status: 200 });
     }
     if (request.method !== "POST") {
       return new Response("Method Not Allowed", { status: 405 });
@@ -84,17 +98,16 @@ export default {
 
     const update = await request.json();
 
-    try {
-      if (update.callback_query) {
-        await handleCallback(update.callback_query, env);
-      } else if (update.message) {
-        await handleMessage(update.message, env);
+    if (update.update_id && env.BOT_STATE) {
+      const dedupKey = `upd:${update.update_id}`;
+      const seen = await env.BOT_STATE.get(dedupKey);
+      if (seen) {
+        return new Response("OK", { status: 200 });
       }
-    } catch (err) {
-      console.error("Webhook error:", err);
-      await tgSend(env, `⚠️ Erreur webhook : ${escapeHtml(String(err.message || err))}`);
+      await env.BOT_STATE.put(dedupKey, "1", { expirationTtl: 300 });
     }
 
+    ctx.waitUntil(processTelegramUpdate(update, env));
     return new Response("OK", { status: 200 });
   },
 
@@ -113,12 +126,32 @@ export default {
   },
 };
 
+async function processTelegramUpdate(update, env) {
+  try {
+    if (update.callback_query) {
+      await handleCallback(update.callback_query, env);
+    } else if (update.message) {
+      await handleMessage(update.message, env);
+    }
+  } catch (err) {
+    console.error("Webhook error:", err);
+    await tgSend(env, `⚠️ Erreur webhook : ${escapeHtml(String(err.message || err))}`);
+  }
+}
+
 function isAuthorizedChat(chatId, env) {
   return String(chatId || "") === String(env.TELEGRAM_CHAT_ID || "").trim();
 }
 
+function isValidInternalBearer(request, env) {
+  const expected = String(env.IMAGE_API_SECRET || env.RUNNER_API_SECRET || env.TELEGRAM_WEBHOOK_SECRET || "").trim();
+  const auth = request.headers.get("Authorization") || "";
+  const token = auth.startsWith("Bearer ") ? auth.slice(7).trim() : "";
+  return Boolean(expected && token === expected);
+}
+
 function escapeHtml(text) {
-  return String(text).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  return String(text || "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 }
 
 function utf8ToBase64(text) {
@@ -146,17 +179,200 @@ async function tgApi(env, method, body) {
 }
 
 async function tgSend(env, text, extra = {}) {
-  return tgApi(env, "sendMessage", {
+  const safeText = String(text || "").slice(0, 4000);
+  const res = await tgApi(env, "sendMessage", {
     chat_id: env.TELEGRAM_CHAT_ID,
-    text,
+    text: safeText,
     parse_mode: "HTML",
+    disable_web_page_preview: true,
     ...extra,
   });
+  if (!res?.ok && String(res?.description || "").toLowerCase().includes("parse")) {
+    return tgApi(env, "sendMessage", {
+      chat_id: env.TELEGRAM_CHAT_ID,
+      text: safeText.replace(/<[^>]+>/g, ""),
+      disable_web_page_preview: true,
+      ...extra,
+      parse_mode: undefined,
+    });
+  }
+  return res;
 }
 
-async function getWizardState(env, chatId) {
+/* ==================== Internal Brief / Reference / Last-Video API ==================== */
+
+async function handleBriefRoutes(request, env, url) {
+  if (!isValidInternalBearer(request, env)) {
+    return new Response("Unauthorized", { status: 401 });
+  }
+  if (!env.BOT_STATE) {
+    return new Response("KV unavailable", { status: 503 });
+  }
+
+  const path = url.pathname;
+  if (request.method === "POST" && path === "/brief/last-video") {
+    const body = await request.json().catch(() => ({}));
+    const chatId = String(body.chat_id || env.TELEGRAM_CHAT_ID || "").trim();
+    if (body.video_id) {
+      await env.BOT_STATE.put(
+        `last_video:${chatId}`,
+        JSON.stringify({
+          video_id: String(body.video_id),
+          mode: String(body.mode || ""),
+          title: String(body.title || ""),
+          updated_at: new Date().toISOString(),
+        }),
+        { expirationTtl: 604800 }
+      );
+    }
+    return new Response(JSON.stringify({ ok: true }), {
+      status: 200,
+      headers: { "Content-Type": "application/json" },
+    });
+  }
+
+  const refMatch = path.match(/^\/brief\/([^/]+)\/reference$/);
+  if (request.method === "POST" && refMatch) {
+    const briefId = refMatch[1];
+    const body = await request.json().catch(() => ({}));
+    const rawBrief = await env.BOT_STATE.get(`brief:${briefId}`);
+    const brief = rawBrief ? JSON.parse(rawBrief) : {};
+    const chatId = String(body.chat_id || brief.chat_id || env.TELEGRAM_CHAT_ID || "").trim();
+    const spec = body.reference_spec || {};
+    const project = await getProject(env, chatId);
+    project.reference_spec = spec;
+    if (spec.recommended_mode && MODE_META[spec.recommended_mode]) {
+      project.mode = spec.recommended_mode;
+    }
+    if (spec.aspect_ratio === "16:9" || spec.aspect_ratio === "9:16") {
+      project.aspect = spec.aspect_ratio;
+    }
+    await saveProject(env, chatId, project);
+    await appendChatHistory(
+      env,
+      chatId,
+      "assistant",
+      `[Analyse vidéo modèle terminée] Format conseillé : ${spec.recommended_mode || "?"}. ` +
+        `Style : ${spec.style_summary_fr || ""}. ` +
+        `Éléments demandés à l'utilisateur : ${(spec.needed_from_user || []).join(", ")}`
+    );
+    return new Response(JSON.stringify({ ok: true }), {
+      status: 200,
+      headers: { "Content-Type": "application/json" },
+    });
+  }
+
+  const getMatch = path.match(/^\/brief\/([^/]+)$/);
+  if (request.method === "GET" && getMatch) {
+    const raw = await env.BOT_STATE.get(`brief:${getMatch[1]}`);
+    if (!raw) {
+      return new Response(JSON.stringify({ error: "Not Found" }), {
+        status: 404,
+        headers: { "Content-Type": "application/json" },
+      });
+    }
+    return new Response(raw, {
+      status: 200,
+      headers: { "Content-Type": "application/json", "Cache-Control": "no-store" },
+    });
+  }
+
+  return new Response("Not Found", { status: 404 });
+}
+
+/* ==================== KV Project, Assets & Conversation History ==================== */
+
+function emptyProject(mode = "") {
+  return {
+    mode: mode && MODE_META[mode] ? mode : "",
+    aspect: mode === "saas" ? "16:9" : "9:16",
+    topic: "",
+    user_script: "",
+    creative_notes: "",
+    voice_file_ids: [],
+    rush_file_id: "",
+    rush_url: "",
+    reference_video_file_id: "",
+    reference_video_url: "",
+    reference_spec: null,
+    updated_at: new Date().toISOString(),
+  };
+}
+
+async function getProject(env, chatId) {
+  if (!env.BOT_STATE) return emptyProject();
+  const raw = await env.BOT_STATE.get(`project:${chatId}`);
+  if (!raw) return emptyProject();
+  try {
+    return { ...emptyProject(), ...JSON.parse(raw) };
+  } catch {
+    return emptyProject();
+  }
+}
+
+async function saveProject(env, chatId, project) {
+  if (!env.BOT_STATE) return;
+  project.updated_at = new Date().toISOString();
+  await env.BOT_STATE.put(`project:${chatId}`, JSON.stringify(project), { expirationTtl: PROJECT_TTL });
+}
+
+async function saveProjectAsset(env, chatId, msgId, asset) {
+  if (!env.BOT_STATE || !asset?.file_id) return;
+  await env.BOT_STATE.put(`asset:${chatId}:${msgId}`, JSON.stringify(asset), { expirationTtl: PROJECT_TTL });
+}
+
+async function listProjectAssets(env, chatId) {
+  if (!env.BOT_STATE) return [];
+  const prefix = `asset:${chatId}:`;
+  const listRes = await env.BOT_STATE.list({ prefix, limit: 30 });
+  const rawItems = await Promise.all((listRes.keys || []).map((k) => env.BOT_STATE.get(k.name)));
+  const parsed = [];
+  const seenFileIds = new Set();
+  for (const r of rawItems) {
+    if (!r) continue;
+    try {
+      const obj = JSON.parse(r);
+      if (obj?.file_id && !seenFileIds.has(obj.file_id)) {
+        seenFileIds.add(obj.file_id);
+        parsed.push(obj);
+      }
+    } catch {
+      // ignore corrupted entry
+    }
+  }
+  parsed.sort((a, b) => Number(a.ts || 0) - Number(b.ts || 0));
+  return parsed.slice(0, 12);
+}
+
+async function clearProject(env, chatId) {
+  if (!env.BOT_STATE) return;
+  await env.BOT_STATE.delete(`project:${chatId}`);
+  const listRes = await env.BOT_STATE.list({ prefix: `asset:${chatId}:`, limit: 50 });
+  await Promise.all((listRes.keys || []).map((k) => env.BOT_STATE.delete(k.name)));
+}
+
+async function getChatHistory(env, chatId) {
+  if (!env.BOT_STATE) return [];
+  const raw = await env.BOT_STATE.get(`chat_history:${chatId}`);
+  if (!raw) return [];
+  try {
+    const arr = JSON.parse(raw);
+    return Array.isArray(arr) ? arr.slice(-12) : [];
+  } catch {
+    return [];
+  }
+}
+
+async function appendChatHistory(env, chatId, role, text) {
+  if (!env.BOT_STATE || !text) return;
+  const hist = await getChatHistory(env, chatId);
+  hist.push({ role, text: String(text).slice(0, 1200), ts: Date.now() });
+  await env.BOT_STATE.put(`chat_history:${chatId}`, JSON.stringify(hist.slice(-12)), { expirationTtl: HISTORY_TTL });
+}
+
+async function getLastVideo(env, chatId) {
   if (!env.BOT_STATE) return null;
-  const raw = await env.BOT_STATE.get(`wizard:${chatId}`);
+  const raw = await env.BOT_STATE.get(`last_video:${chatId}`);
   if (!raw) return null;
   try {
     return JSON.parse(raw);
@@ -165,15 +381,75 @@ async function getWizardState(env, chatId) {
   }
 }
 
-async function setWizardState(env, chatId, state) {
-  if (!env.BOT_STATE) return;
-  await env.BOT_STATE.put(`wizard:${chatId}`, JSON.stringify(state), { expirationTtl: 1800 });
+function projectHasLaunchableContent(project, assets) {
+  return Boolean(
+    project.user_script ||
+      project.topic ||
+      (project.voice_file_ids && project.voice_file_ids.length) ||
+      assets.length ||
+      project.rush_file_id ||
+      project.rush_url
+  );
 }
 
-async function clearWizardState(env, chatId) {
-  if (!env.BOT_STATE) return;
-  await env.BOT_STATE.delete(`wizard:${chatId}`);
+function summarizeProjectHtml(project, assets) {
+  const modeKey = project.mode || "chibi";
+  const meta = MODE_META[modeKey] || { icon: "🎬", label: modeKey };
+  const nShots = assets.filter((a) => a.kind !== "icon").length;
+  const nIcons = assets.filter((a) => a.kind === "icon").length;
+  const lines = [`📦 <b>Dossier projet actuel</b>`];
+  lines.push(`• Format : ${meta.icon} <b>${escapeHtml(meta.label)}</b> (${escapeHtml(project.aspect || "9:16")})`);
+  if (project.user_script) {
+    lines.push(`• Script fidèle + créatif : <i>${escapeHtml(project.user_script.slice(0, 130))}${project.user_script.length > 130 ? "…" : ""}</i>`);
+  } else if (project.topic) {
+    lines.push(`• Sujet : <i>${escapeHtml(project.topic.slice(0, 130))}</i>`);
+  }
+  if (project.creative_notes) {
+    lines.push(`• Notes créatives : <i>${escapeHtml(project.creative_notes.slice(0, 110))}</i>`);
+  }
+  if (nShots || nIcons) {
+    lines.push(`• Médias joints : <b>${nShots}</b> capture(s) • <b>${nIcons}</b> icône(s)`);
+  }
+  if (project.voice_file_ids?.length) {
+    lines.push(`• Notes vocales : <b>${project.voice_file_ids.length}</b>`);
+  }
+  if (project.rush_file_id || project.rush_url) {
+    lines.push(`• Rush vidéo : ✅ prêt`);
+  }
+  if (project.reference_spec?.style_summary_fr) {
+    lines.push(`• Modèle analysé : ✅ ${escapeHtml(String(project.reference_spec.style_summary_fr).slice(0, 100))}`);
+  }
+  return lines.join("\n");
 }
+
+function buildProjectKeyboard(project, assets) {
+  const mode = project.mode || "chibi";
+  const rows = [];
+  if (mode === "saas") {
+    const l16 = project.aspect === "16:9" ? "✅ 16:9 Paysage" : "📺 16:9 Paysage";
+    const l9 = project.aspect === "9:16" ? "✅ 9:16 Vertical" : "📱 9:16 Vertical";
+    rows.push([
+      { text: l16, callback_data: "w_aspect:saas:16:9" },
+      { text: l9, callback_data: "w_aspect:saas:9:16" },
+    ]);
+  }
+  if (projectHasLaunchableContent(project, assets)) {
+    const lbl = MODE_META[mode] ? MODE_META[mode].label : mode;
+    rows.push([{ text: `🚀 Lancer (${lbl})`, callback_data: "p_launch" }]);
+  } else if (mode !== "montage") {
+    rows.push([{ text: "⚡ Sujet auto", callback_data: "w_auto" }]);
+  }
+  if (project.reference_video_file_id || project.reference_video_url) {
+    rows.push([{ text: "🔎 Analyser cette vidéo modèle", callback_data: "p_ref_analyze" }]);
+  }
+  rows.push([
+    { text: "🎨 Changer format", callback_data: "p_modes" },
+    { text: "🧹 Vider dossier", callback_data: "p_reset" },
+  ]);
+  return { inline_keyboard: rows };
+}
+
+/* ==================== Menus & CircleCI Triggers ==================== */
 
 function buildFormatMenuInline() {
   return {
@@ -198,35 +474,20 @@ function buildFormatMenuInline() {
   };
 }
 
-function buildWizardPromptKeyboard(mode, aspect = "9:16") {
-  const rows = [];
-  if (mode === "saas") {
-    const l16 = aspect === "16:9" ? "✅ 16:9 Paysage" : "📺 16:9 Paysage";
-    const l9 = aspect === "9:16" ? "✅ 9:16 Vertical" : "📱 9:16 Vertical";
-    rows.push([
-      { text: l16, callback_data: "w_aspect:saas:16:9" },
-      { text: l9, callback_data: "w_aspect:saas:9:16" },
-    ]);
-  }
-  if (["news", "concept", "story3d", "pop", "chibi", "docu", "saas"].includes(mode)) {
-    rows.push([{ text: "⚡ Sujet auto", callback_data: "w_auto" }]);
-  }
-  rows.push([{ text: "❌ Annuler", callback_data: "w_cancel" }]);
-  return { inline_keyboard: rows };
-}
-
-async function sendMainMenu(env) {
-  const synced = env.BOT_STATE ? await env.BOT_STATE.get("menu_cmds_v1") : null;
+async function sendMainMenu(env, customLead = "") {
+  const synced = env.BOT_STATE ? await env.BOT_STATE.get("menu_cmds_v2") : null;
   if (!synced) {
     const res = await tgApi(env, "setMyCommands", { commands: BOT_COMMANDS }).catch(() => null);
     if (res?.ok && env.BOT_STATE) {
-      await env.BOT_STATE.put("menu_cmds_v1", "1", { expirationTtl: 86400 });
+      await env.BOT_STATE.put("menu_cmds_v2", "1", { expirationTtl: 86400 });
     }
   }
   await tgSend(
     env,
-    "🎬 <b>Studio Actu Tech — Choisis un format vidéo</b>\n\n" +
-      "Appuie simplement sur un bouton ci-dessous, puis envoie ton sujet, une note vocale 🎤, une capture 📸 ou un rush vidéo.",
+    customLead ||
+      "🎬 <b>Studio Actu Tech — Producteur IA prêt !</b>\n\n" +
+        "Parle-moi librement, envoie un <b>script + plusieurs captures/icônes</b>, ou envoie une <b>vidéo modèle</b>.\n" +
+        "Tu peux aussi choisir directement un des 8 formats ci-dessous :",
     { reply_markup: PERSISTENT_KEYBOARD }
   );
   return tgSend(env, "📌 <b>Les 8 formats disponibles :</b>", {
@@ -262,27 +523,86 @@ async function triggerCircleCi(env, parameters) {
   return res.json();
 }
 
+async function createBriefAndTriggerGenerate(env, chatId, project, assets) {
+  const mode = project.mode && MODE_META[project.mode] ? project.mode : "chibi";
+  const aspect = project.aspect || (mode === "saas" ? "16:9" : "9:16");
+  const briefId = `b_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
+
+  const brief = {
+    brief_id: briefId,
+    chat_id: String(chatId),
+    mode,
+    aspect,
+    topic: project.topic || "",
+    user_script: project.user_script || "",
+    creative_notes: project.creative_notes || "",
+    voice_file_ids: project.voice_file_ids || [],
+    rush_file_id: project.rush_file_id || "",
+    rush_url: project.rush_url || "",
+    reference_spec: project.reference_spec || null,
+    assets: assets.map((a, idx) => ({
+      index: idx + 1,
+      file_id: a.file_id,
+      kind: a.kind || "screenshot",
+      caption: a.caption || "",
+      filename: a.filename || "",
+      mime: a.mime || "",
+    })),
+  };
+
+  if (env.BOT_STATE) {
+    await env.BOT_STATE.put(`brief:${briefId}`, JSON.stringify(brief), { expirationTtl: BRIEF_TTL });
+  }
+
+  await triggerCircleCi(env, {
+    action: "generate",
+    mode,
+    brief_id: briefId,
+    topic_b64: utf8ToBase64((project.topic || project.user_script || "").slice(0, 500)),
+    aspect,
+  });
+
+  await clearProject(env, chatId);
+  return { briefId, mode, aspect, brief };
+}
+
+async function createBriefAndTriggerReference(env, chatId, project) {
+  const briefId = `ref_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
+  const brief = {
+    brief_id: briefId,
+    chat_id: String(chatId),
+    topic: project.topic || "",
+    creative_notes: project.creative_notes || "",
+    reference_video_file_id: project.reference_video_file_id || project.rush_file_id || "",
+    reference_video_url: project.reference_video_url || project.rush_url || "",
+  };
+  if (env.BOT_STATE) {
+    await env.BOT_STATE.put(`brief:${briefId}`, JSON.stringify(brief), { expirationTtl: BRIEF_TTL });
+  }
+  await triggerCircleCi(env, {
+    action: "analyze_reference",
+    brief_id: briefId,
+    rush_file_id: brief.reference_video_file_id,
+    rush_url_b64: utf8ToBase64(brief.reference_video_url),
+  });
+  return briefId;
+}
+
 async function triggerGenerate(env, mode, opts = {}) {
   const topic = typeof opts === "string" ? opts : String(opts.topic || "");
-  const mediaFileId = typeof opts === "object" ? String(opts.media_file_id || "") : "";
-  const rushFileId = typeof opts === "object" ? String(opts.rush_file_id || "") : "";
-  const rushUrl = typeof opts === "object" ? String(opts.rush_url || "") : "";
-  const voiceFileId = typeof opts === "object" ? String(opts.voice_file_id || "") : "";
-  const aspect = typeof opts === "object" ? String(opts.aspect || "") : "";
-
-  if (isCircleCiEnabled(env)) {
-    return triggerCircleCi(env, {
-      action: "generate",
-      mode,
-      topic_b64: utf8ToBase64(topic),
-      media_file_id: mediaFileId,
-      rush_file_id: rushFileId,
-      rush_url_b64: utf8ToBase64(rushUrl),
-      voice_file_id: voiceFileId,
-      aspect,
-    });
+  if (!isCircleCiEnabled(env)) {
+    throw new Error("CIRCLECI_TOKEN ou CIRCLECI_PROJECT_SLUG manquant.");
   }
-  throw new Error("CIRCLECI_TOKEN ou CIRCLECI_PROJECT_SLUG manquant.");
+  return triggerCircleCi(env, {
+    action: "generate",
+    mode,
+    topic_b64: utf8ToBase64(topic),
+    media_file_id: opts.media_file_id || "",
+    rush_file_id: opts.rush_file_id || "",
+    rush_url_b64: utf8ToBase64(opts.rush_url || ""),
+    voice_file_id: opts.voice_file_id || "",
+    aspect: opts.aspect || "",
+  });
 }
 
 async function triggerAction(env, action, payload) {
@@ -325,46 +645,335 @@ async function handleStatus(env) {
   const latestTxt = latest ? `#${latest.number} • ${latest.state} (${latest.created_at})` : "aucun pipeline";
   await tgSend(
     env,
-    `🟢 <b>Mode CircleCI actif (8 formats prêts)</b>\n` +
+    `🟢 <b>Mode CircleCI + Producteur IA actif</b>\n` +
       `• Dernier pipeline : <code>${escapeHtml(latestTxt)}</code>\n` +
       `• Crons auto : <b>11h00</b> (Actu) et <b>17h30</b> (Concept) UTC+1`
   );
 }
 
-async function startModeWizard(env, chatId, mode, initialState = {}) {
-  const meta = MODE_META[mode] || MODE_META.news;
-  const aspect = initialState.aspect || (mode === "saas" ? "16:9" : "9:16");
-  const state = {
-    mode,
-    topic: initialState.topic || "",
-    media_file_id: initialState.media_file_id || "",
-    rush_file_id: initialState.rush_file_id || "",
-    rush_url: initialState.rush_url || "",
-    voice_file_id: initialState.voice_file_id || "",
-    aspect,
-  };
-  await setWizardState(env, chatId, state);
-  await tgSend(
-    env,
-    `${meta.icon} <b>Format sélectionné : ${escapeHtml(meta.label)}</b>\n\n${meta.need}`,
-    { reply_markup: buildWizardPromptKeyboard(mode, aspect) }
-  );
+/* ==================== AI Producer Brain (Gemini API + Cloudflare Workers AI fallback) ==================== */
+
+function extractJsonObject(raw) {
+  const txt = String(raw || "").trim().replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/, "");
+  const start = txt.indexOf("{");
+  const end = txt.lastIndexOf("}");
+  if (start !== -1 && end > start) {
+    return JSON.parse(txt.slice(start, end + 1));
+  }
+  return JSON.parse(txt);
 }
 
-async function launchAndConfirm(env, chatId, state) {
-  await clearWizardState(env, chatId);
-  await triggerGenerate(env, state.mode, state);
-  const meta = MODE_META[state.mode] || { icon: "🎬", label: state.mode };
-  const extra = state.topic
-    ? ` sur : <i>${escapeHtml(state.topic.slice(0, 120))}</i>`
-    : state.voice_file_id
-    ? " (d'après ta note vocale 🎤)"
-    : " (sujet auto)";
-  await tgSend(
-    env,
-    `${meta.icon} Génération <b>${escapeHtml(meta.label)}</b> lancée${extra}.\n⏳ Suivi en direct ci-dessous dans quelques secondes.`
-  );
+async function callGeminiBrain(env, systemPrompt, history, userTurn) {
+  const apiKey = String(env.GEMINI_API_KEY || "").trim();
+  if (!apiKey) return null;
+
+  const models = [String(env.GEMINI_MODEL || "").trim() || "gemini-4-hydrogen", "gemini-2.5-flash"];
+  const contents = [];
+  for (const h of history) {
+    contents.push({
+      role: h.role === "assistant" ? "model" : "user",
+      parts: [{ text: h.text }],
+    });
+  }
+  contents.push({ role: "user", parts: [{ text: userTurn }] });
+
+  for (const model of models) {
+    try {
+      const resp = await fetch(
+        `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            systemInstruction: { parts: [{ text: systemPrompt }] },
+            contents,
+            generationConfig: {
+              temperature: 0.45,
+              responseMimeType: "application/json",
+            },
+          }),
+        }
+      );
+      if (!resp.ok) continue;
+      const data = await resp.json();
+      const text = data?.candidates?.[0]?.content?.parts?.[0]?.text || "";
+      if (text) return extractJsonObject(text);
+    } catch {
+      // try next model
+    }
+  }
+  return null;
 }
+
+async function callWorkersAiBrain(env, systemPrompt, history, userTurn) {
+  if (!env.AI) return null;
+  const messages = [{ role: "system", content: systemPrompt }];
+  for (const h of history) {
+    messages.push({ role: h.role === "assistant" ? "assistant" : "user", content: h.text });
+  }
+  messages.push({ role: "user", content: userTurn });
+
+  for (const model of ["@cf/meta/llama-3.3-70b-instruct-fp8-fast", "@cf/meta/llama-3.1-8b-instruct"]) {
+    try {
+      const out = await env.AI.run(model, {
+        messages,
+        max_tokens: 900,
+        temperature: 0.45,
+      });
+      const txt = out?.response || out?.result?.response || "";
+      if (txt) return extractJsonObject(txt);
+    } catch {
+      // fallback model
+    }
+  }
+  return null;
+}
+
+async function runBrainAgent(env, chatId, att, modeHint = "") {
+  await tgApi(env, "sendChatAction", { chat_id: chatId, action: "typing" }).catch(() => {});
+
+  const project = await getProject(env, chatId);
+  if (modeHint && MODE_META[modeHint]) {
+    project.mode = modeHint;
+    if (modeHint === "saas" && !project.aspect) project.aspect = "16:9";
+  }
+  const assets = await listProjectAssets(env, chatId);
+  const history = await getChatHistory(env, chatId);
+  const lastVideo = await getLastVideo(env, chatId);
+
+  const nShots = assets.filter((a) => a.kind !== "icon").length;
+  const nIcons = assets.filter((a) => a.kind === "icon").length;
+  const projectStateDesc = JSON.stringify({
+    mode: project.mode || null,
+    aspect: project.aspect,
+    topic: project.topic || null,
+    user_script_preview: project.user_script ? project.user_script.slice(0, 500) : null,
+    user_script_chars: project.user_script ? project.user_script.length : 0,
+    creative_notes: project.creative_notes || null,
+    screenshots_count: nShots,
+    icons_count: nIcons,
+    voices_count: (project.voice_file_ids || []).length,
+    has_rush_video: Boolean(project.rush_file_id || project.rush_url),
+    has_reference_video: Boolean(project.reference_video_file_id || project.reference_video_url),
+    reference_spec_summary: project.reference_spec?.style_summary_fr || null,
+  });
+
+  const lastVideoDesc = lastVideo
+    ? `${lastVideo.video_id} (mode ${lastVideo.mode}, titre "${lastVideo.title}")`
+    : "aucune vidéo récente enregistrée";
+
+  const systemPrompt = `Tu es le Directeur Créatif & Producteur IA de la chaîne francophone « Actu Tech IA & Cybersécurité ».
+Tu réponds dans Telegram avec intelligence, naturel, créativité et concision (tutoiement chaleureux).
+Tu pilotes un studio vidéo cloud avec 8 formats :
+- news : Actualité tech/cyber style documentaire cinéma
+- concept : Explication concept style Apple UI / édito
+- chibi : Tuto outil / script / GitHub avec personnage Chibi + pilules indigo + animations UI/terminal/compteur
+- story3d : Histoire 3D cutaway type Zack D Films
+- pop : Explicatif pop néo-brutaliste + mascotte
+- docu : Documentaire institutionnel chapitré
+- saas : Motion design produit SaaS (16:9 ou 9:16)
+- montage : Montage automatique d'un rush face-cam envoyé par l'utilisateur
+
+ÉTAT ACTUEL DU DOSSIER PROJET : ${projectStateDesc}
+DERNIÈRE VIDÉO GÉNÉRÉE : ${lastVideoDesc}
+
+RÈGLES D'OR DE DÉCISION :
+1. "update_project" : quand l'utilisateur envoie un script (long texte >= 200 car. ou structuré), des captures/icônes, un sujet, ou précise des consignes ("respecte fidèlement le script mais ajoute les animations et le savoir-faire du format, ne sois pas trop carré"). Sauvegarde sans lancer tout de suite pour lui permettre d'ajouter d'autres images/notes, sauf s'il demande explicitement de lancer maintenant ! Propose 1 ou 2 idées d'animations concrètes adaptées au format.
+2. "launch_generate" : UNIQUEMENT quand l'utilisateur dit explicitement de lancer / générer / démarrer la vidéo ("lance", "vas-y", "génère", "fais la vidéo", "go") OU envoie une commande directe courte sans autre ajout attendu (et que le dossier ou son message contient un sujet/script/vocal/rush). Si le mode n'était pas précisé, déduis le meilleur format (par ex. "chibi" pour un tuto/script avec captures/icônes, "news" pour une actu).
+3. "analyze_reference" : quand l'utilisateur envoie une vidéo exemple / modèle (ou lien vidéo) en demandant d'analyser ce style, de faire "comme cette vidéo", ou "dis-moi ce dont tu as besoin pour faire pareil". (À ne pas confondre avec "montage" où il envoie SON propre rush face-cam à découper/sous-titrer.)
+4. "revise_video" / "publish_video" / "reject_video" : s'il demande de modifier, publier ou rejeter la dernière vidéo (utilise video_id de DERNIÈRE VIDÉO GÉNÉRÉE).
+5. "check_status" / "show_menu" / "clear_project" : statut CircleCI, menu visuel, ou vider le dossier.
+6. "chat" : quand il pose une question, demande un avis, brainstorme un script ou discute normalement sans modifier le dossier.
+
+FORMAT DE RÉPONSE JSON STRICT UNIQUEMENT :
+{
+  "action": "chat" | "update_project" | "launch_generate" | "analyze_reference" | "revise_video" | "publish_video" | "reject_video" | "check_status" | "show_menu" | "clear_project",
+  "reply_html": "Réponse claire et chaleureuse en français (HTML Telegram simple : <b>, <i>, <code> uniquement).",
+  "updates": {
+    "mode": "news|concept|chibi|story3d|pop|docu|saas|montage|null",
+    "aspect": "9:16|16:9|null",
+    "topic": "court sujet si nouveau, sinon null",
+    "user_script": "script complet fourni par l'utilisateur s'il vient d'en envoyer un, sinon null",
+    "creative_notes": "consignes créatives / liberté d'animation exprimées par l'utilisateur, sinon null",
+    "feedback_text": "uniquement pour revise_video",
+    "video_id": "uniquement pour revise/publish/reject"
+  }
+}`;
+
+  const turnSummary = [
+    att.rawText ? `Message utilisateur : ${att.rawText}` : "",
+    att.mediaFileId ? `[Image jointe ce tour-ci : ${att.assetKind}, nom=${att.filename || "photo"}]` : "",
+    att.voiceFileId ? "[Note vocale jointe ce tour-ci]" : "",
+    att.rushFileId ? "[Fichier vidéo joint ce tour-ci (<= 20 Mo)]" : "",
+    att.rushUrl ? `[URL vidéo détectée : ${att.rushUrl}]` : "",
+  ]
+    .filter(Boolean)
+    .join("\n");
+
+  let decision = await callGeminiBrain(env, systemPrompt, history, turnSummary);
+  if (!decision) {
+    decision = await callWorkersAiBrain(env, systemPrompt, history, turnSummary);
+  }
+
+  // Deterministic fallback if both AI calls fail
+  if (!decision || !decision.action) {
+    const looksLikeScript = att.rawText.length >= 200 || att.rawText.includes("\n");
+    if (att.rushFileId && /mod[èe]le|exemple|comme [çc]a|reprodui/i.test(att.rawText)) {
+      decision = { action: "analyze_reference", reply_html: "🔎 Je lance l'analyse de ta vidéo modèle en arrière-plan !", updates: {} };
+    } else if (/^(lance|g[ée]n[èe]re|go|vas-y|c'est bon)\b/i.test(att.rawText) && projectHasLaunchableContent(project, assets)) {
+      decision = { action: "launch_generate", reply_html: "🚀 Parfait, je lance la génération !", updates: {} };
+    } else if (looksLikeScript || att.mediaFileId || att.voiceFileId) {
+      decision = {
+        action: "update_project",
+        reply_html: "✅ Bien reçu et ajouté à ton dossier ! Tu peux encore envoyer des captures/icônes ou cliquer sur <b>🚀 Lancer</b>.",
+        updates: looksLikeScript ? { user_script: att.rawText } : { creative_notes: att.rawText || null },
+      };
+    } else {
+      decision = {
+        action: "chat",
+        reply_html: "Je suis prêt ! Tu peux me parler, m'envoyer un <b>script + captures/icônes</b>, ou choisir un format ci-dessous.",
+        updates: {},
+      };
+    }
+  }
+
+  // Apply project updates cleanly
+  const upd = decision.updates || {};
+  if (upd.mode && MODE_META[upd.mode]) project.mode = upd.mode;
+  if (upd.aspect === "16:9" || upd.aspect === "9:16") project.aspect = upd.aspect;
+  if (upd.topic) project.topic = String(upd.topic).trim();
+  if (upd.user_script) {
+    project.user_script = String(upd.user_script).trim();
+  } else if (att.rawText && (att.rawText.length >= 220 || att.rawText.split("\n").length >= 3) && decision.action === "update_project") {
+    project.user_script = att.rawText;
+  }
+  if (upd.creative_notes) {
+    project.creative_notes = project.creative_notes
+      ? `${project.creative_notes}\n${String(upd.creative_notes).trim()}`.trim()
+      : String(upd.creative_notes).trim();
+  }
+  if (att.voiceFileId && !project.voice_file_ids.includes(att.voiceFileId)) {
+    project.voice_file_ids.push(att.voiceFileId);
+  }
+  if (decision.action === "analyze_reference") {
+    if (att.rushFileId) project.reference_video_file_id = att.rushFileId;
+    if (att.rushUrl) project.reference_video_url = att.rushUrl;
+  } else {
+    if (att.rushFileId) project.rush_file_id = att.rushFileId;
+    if (att.rushUrl && (project.mode === "montage" || !upd.mode)) project.rush_url = att.rushUrl;
+  }
+
+  await appendChatHistory(env, chatId, "user", turnSummary || att.rawText);
+
+  const act = decision.action;
+  const reply = String(decision.reply_html || "").trim();
+
+  if (act === "clear_project") {
+    await clearProject(env, chatId);
+    const outMsg = reply || "🧹 Dossier vidé ! Dis-moi quand tu veux démarrer un nouveau projet.";
+    await appendChatHistory(env, chatId, "assistant", outMsg);
+    await tgSend(env, outMsg, { reply_markup: PERSISTENT_KEYBOARD });
+    return;
+  }
+
+  if (act === "check_status") {
+    await handleStatus(env);
+    return;
+  }
+
+  if (act === "show_menu") {
+    await sendMainMenu(env, reply || undefined);
+    return;
+  }
+
+  if (act === "publish_video" || act === "reject_video" || act === "revise_video") {
+    const vid = String(upd.video_id || lastVideo?.video_id || "").trim();
+    if (!vid) {
+      await tgSend(env, "⚠️ Je ne retrouve pas l'identifiant de la dernière vidéo. Clique directement sur le bouton sous la vidéo concernée !");
+      return;
+    }
+    if (act === "revise_video") {
+      await triggerAction(env, "revise_video", {
+        video_id: vid,
+        feedback_text: upd.feedback_text || att.rawText,
+        voice_file_id: att.voiceFileId || "",
+      });
+    } else {
+      await triggerAction(env, act, { video_id: vid });
+    }
+    const msgOut = reply || `✅ Action effectuée sur <code>[VID:${escapeHtml(vid)}]</code>.`;
+    await appendChatHistory(env, chatId, "assistant", msgOut);
+    await tgSend(env, msgOut);
+    return;
+  }
+
+  if (act === "analyze_reference") {
+    await saveProject(env, chatId, project);
+    const hasRef = Boolean(project.reference_video_file_id || project.reference_video_url);
+    if (!hasRef) {
+      const askVid =
+        reply ||
+        "🎥 Envoie-moi ta <b>vidéo modèle</b> ici (≤ 20 Mo sur Telegram ou un lien Google Drive public), et dis-moi ton sujet !";
+      await appendChatHistory(env, chatId, "assistant", askVid);
+      await tgSend(env, askVid);
+      return;
+    }
+    await createBriefAndTriggerReference(env, chatId, project);
+    const refMsg =
+      reply ||
+      "🔎 <b>Analyse de ta vidéo modèle lancée en arrière-plan !</b>\nJe décortique son rythme, ses couleurs et sa structure, puis je te dis exactement de quoi j'ai besoin pour la reproduire.";
+    await appendChatHistory(env, chatId, "assistant", refMsg);
+    await tgSend(env, refMsg);
+    return;
+  }
+
+  if (act === "launch_generate") {
+    if (!project.mode) project.mode = nShots || nIcons || project.user_script ? "chibi" : "news";
+    if (project.mode === "montage" && !project.rush_file_id && !project.rush_url) {
+      await saveProject(env, chatId, project);
+      await tgSend(env, "✂️ Pour le format <b>Studio Montage</b>, envoie d'abord ta vidéo brute (≤ 20 Mo ou lien Google Drive).", {
+        reply_markup: buildProjectKeyboard(project, assets),
+      });
+      return;
+    }
+    if (!projectHasLaunchableContent(project, assets) && !att.rawText) {
+      await saveProject(env, chatId, project);
+      await tgSend(env, "⚠️ Ton dossier est vide ! Envoie un sujet, un script ou des captures d'abord (ou clique ⚡ Sujet auto).", {
+        reply_markup: buildProjectKeyboard(project, assets),
+      });
+      return;
+    }
+    if (!project.topic && !project.user_script && att.rawText) {
+      project.topic = att.rawText;
+    }
+    const launched = await createBriefAndTriggerGenerate(env, chatId, project, assets);
+    const meta = MODE_META[launched.mode] || { icon: "🎬", label: launched.mode };
+    const finalMsg =
+      (reply ? `${reply}\n\n` : "") +
+      `${meta.icon} <b>Génération ${escapeHtml(meta.label)} lancée</b> (${launched.brief.assets.length} média(s) joint(s)).\n⏳ Suivi en direct ci-dessous dans quelques secondes.`;
+    await appendChatHistory(env, chatId, "assistant", finalMsg);
+    await tgSend(env, finalMsg);
+    return;
+  }
+
+  if (act === "update_project") {
+    await saveProject(env, chatId, project);
+    const summary = summarizeProjectHtml(project, assets);
+    const msgOut = reply ? `${reply}\n\n${summary}` : summary;
+    await appendChatHistory(env, chatId, "assistant", msgOut);
+    await tgSend(env, msgOut, { reply_markup: buildProjectKeyboard(project, assets) });
+    return;
+  }
+
+  // Default: chat
+  await saveProject(env, chatId, project);
+  const chatOut = reply || "Dis-moi tout — je t'écoute !";
+  await appendChatHistory(env, chatId, "assistant", chatOut);
+  const extra = projectHasLaunchableContent(project, assets) ? { reply_markup: buildProjectKeyboard(project, assets) } : {};
+  await tgSend(env, chatOut, extra);
+}
+
+/* ==================== Callbacks & Message Routing ==================== */
 
 async function handleCallback(cq, env) {
   const chatId = cq.message?.chat?.id;
@@ -379,31 +988,77 @@ async function handleCallback(cq, env) {
     const mode = data.slice(4);
     if (!MODE_META[mode]) return;
     await tgApi(env, "answerCallbackQuery", { callback_query_id: cq.id, text: `Format ${MODE_META[mode].label}` });
-    await startModeWizard(env, chatId, mode);
+    const project = await getProject(env, chatId);
+    const assets = await listProjectAssets(env, chatId);
+    project.mode = mode;
+    project.aspect = mode === "saas" ? (project.aspect || "16:9") : "9:16";
+    await saveProject(env, chatId, project);
+    const meta = MODE_META[mode];
+    const hasData = projectHasLaunchableContent(project, assets);
+    const body = hasData
+      ? `${meta.icon} <b>Format basculé sur : ${escapeHtml(meta.label)}</b>\nTon script et tes médias sont conservés !\n\n${summarizeProjectHtml(project, assets)}`
+      : `${meta.icon} <b>Format sélectionné : ${escapeHtml(meta.label)}</b>\n\n${meta.need}`;
+    await tgSend(env, body, { reply_markup: buildProjectKeyboard(project, assets) });
     return;
   }
 
   if (data.startsWith("w_aspect:")) {
     const [, mode, ratio] = data.split(":");
-    const state = (await getWizardState(env, chatId)) || { mode: mode || "saas" };
-    state.aspect = ratio === "16:9" ? "16:9" : "9:16";
-    await setWizardState(env, chatId, state);
-    await tgApi(env, "answerCallbackQuery", { callback_query_id: cq.id, text: `Ratio ${state.aspect} sélectionné` });
+    const project = await getProject(env, chatId);
+    const assets = await listProjectAssets(env, chatId);
+    project.mode = mode || project.mode || "saas";
+    project.aspect = ratio === "16:9" ? "16:9" : "9:16";
+    await saveProject(env, chatId, project);
+    await tgApi(env, "answerCallbackQuery", { callback_query_id: cq.id, text: `Ratio ${project.aspect} sélectionné` });
     await tgApi(env, "editMessageReplyMarkup", {
       chat_id: chatId,
       message_id: cq.message.message_id,
-      reply_markup: buildWizardPromptKeyboard(state.mode, state.aspect),
+      reply_markup: buildProjectKeyboard(project, assets),
     }).catch(() => {});
     return;
   }
 
-  if (data === "w_auto") {
-    const state = await getWizardState(env, chatId);
-    if (!state) {
-      await tgApi(env, "answerCallbackQuery", { callback_query_id: cq.id, text: "Session expirée, rouvre /menu." });
+  if (data === "p_launch") {
+    const project = await getProject(env, chatId);
+    const assets = await listProjectAssets(env, chatId);
+    if (!projectHasLaunchableContent(project, assets)) {
+      await tgApi(env, "answerCallbackQuery", { callback_query_id: cq.id, text: "Dossier vide — envoie un sujet ou script d'abord.", show_alert: true });
       return;
     }
-    if (state.mode === "montage" && !state.rush_file_id && !state.rush_url) {
+    await tgApi(env, "answerCallbackQuery", { callback_query_id: cq.id, text: "Lancement du studio cloud !" });
+    const launched = await createBriefAndTriggerGenerate(env, chatId, project, assets);
+    const meta = MODE_META[launched.mode] || { icon: "🎬", label: launched.mode };
+    await tgSend(
+      env,
+      `${meta.icon} <b>Génération ${escapeHtml(meta.label)} lancée</b> (${launched.brief.assets.length} média(s)).\n⏳ Suivi en direct ci-dessous dans quelques secondes.`
+    );
+    return;
+  }
+
+  if (data === "p_modes") {
+    await tgApi(env, "answerCallbackQuery", { callback_query_id: cq.id, text: "Choisis le format voulu" });
+    await tgSend(env, "🎨 <b>Choisis le format à appliquer à ton dossier :</b>", {
+      reply_markup: buildFormatMenuInline(),
+    });
+    return;
+  }
+
+  if (data === "p_ref_analyze") {
+    const project = await getProject(env, chatId);
+    if (!project.reference_video_file_id && !project.reference_video_url) {
+      await tgApi(env, "answerCallbackQuery", { callback_query_id: cq.id, text: "Aucune vidéo modèle trouvée.", show_alert: true });
+      return;
+    }
+    await tgApi(env, "answerCallbackQuery", { callback_query_id: cq.id, text: "Analyse lancée !" });
+    await createBriefAndTriggerReference(env, chatId, project);
+    await tgSend(env, "🔎 <b>Analyse de ta vidéo modèle lancée !</b> Je te réponds dès qu'elle est prête.");
+    return;
+  }
+
+  if (data === "w_auto") {
+    const project = await getProject(env, chatId);
+    const assets = await listProjectAssets(env, chatId);
+    if (project.mode === "montage" && !project.rush_file_id && !project.rush_url) {
       await tgApi(env, "answerCallbackQuery", {
         callback_query_id: cq.id,
         text: "Le mode Montage exige ta vidéo brute d'abord.",
@@ -411,15 +1066,17 @@ async function handleCallback(cq, env) {
       });
       return;
     }
-    await tgApi(env, "answerCallbackQuery", { callback_query_id: cq.id, text: "Lancement en mode auto !" });
-    await launchAndConfirm(env, chatId, state);
+    await tgApi(env, "answerCallbackQuery", { callback_query_id: cq.id, text: "Lancement en mode sujet auto !" });
+    const launched = await createBriefAndTriggerGenerate(env, chatId, project, assets);
+    const meta = MODE_META[launched.mode] || { icon: "🎬", label: launched.mode };
+    await tgSend(env, `${meta.icon} Génération <b>${escapeHtml(meta.label)}</b> lancée (sujet auto).\n⏳ Suivi en direct ci-dessous.`);
     return;
   }
 
-  if (data === "w_cancel") {
-    await clearWizardState(env, chatId);
-    await tgApi(env, "answerCallbackQuery", { callback_query_id: cq.id, text: "Demande annulée." });
-    await tgSend(env, "❌ Demande annulée. Appuie sur <b>🎬 Menu Formats</b> quand tu veux.");
+  if (data === "w_cancel" || data === "p_reset") {
+    await clearProject(env, chatId);
+    await tgApi(env, "answerCallbackQuery", { callback_query_id: cq.id, text: "Dossier vidé." });
+    await tgSend(env, "🧹 Dossier vidé. Parle-moi ou appuie sur <b>🎬 Menu Formats</b> quand tu veux !");
     return;
   }
 
@@ -456,26 +1113,68 @@ async function handleCallback(cq, env) {
   }
 }
 
+function classifyAssetKind(filename, caption, mime, width, height) {
+  const hint = `${filename || ""} ${caption || ""}`.toLowerCase();
+  if (/(icon|icône|icone|logo|badge|picto|emoji|avatar)/.test(hint)) return "icon";
+  if (mime === "image/png" && width > 0 && height > 0 && width <= 512 && height <= 512) return "icon";
+  return "screenshot";
+}
+
 function extractAttachments(msg) {
   const rawText = (msg.text || msg.caption || "").trim();
   const photos = Array.isArray(msg.photo) ? msg.photo : [];
-  let mediaFileId = photos.length ? photos[photos.length - 1].file_id : "";
+  let mediaFileId = "";
+  let width = 0;
+  let height = 0;
+  let filename = "";
+  let mime = "";
+
+  if (photos.length) {
+    const best = photos[photos.length - 1];
+    mediaFileId = best.file_id;
+    width = Number(best.width || 0);
+    height = Number(best.height || 0);
+    mime = "image/jpeg";
+  }
+
   let rushFileId = msg.video?.file_id || "";
   let rushSize = Number(msg.video?.file_size || 0);
 
   if (msg.document) {
-    const mime = String(msg.document.mime_type || "").toLowerCase();
-    if (mime.startsWith("image/") && !mediaFileId) {
+    const dmime = String(msg.document.mime_type || "").toLowerCase();
+    const fname = String(msg.document.file_name || "");
+    if (dmime.startsWith("image/") && !mediaFileId) {
       mediaFileId = msg.document.file_id;
-    } else if (mime.startsWith("video/") && !rushFileId) {
+      filename = fname;
+      mime = dmime;
+    } else if (dmime.startsWith("video/") && !rushFileId) {
       rushFileId = msg.document.file_id;
       rushSize = Number(msg.document.file_size || 0);
+      filename = fname;
+      mime = dmime;
     }
   }
+
+  const assetKind = mediaFileId ? classifyAssetKind(filename, rawText, mime, width, height) : "";
   const voiceFileId = msg.voice?.file_id || msg.audio?.file_id || "";
   const urlMatch = rawText.match(/https?:\/\/[^\s]+/i);
   const rushUrl = urlMatch ? urlMatch[0] : "";
-  return { rawText, mediaFileId, rushFileId, rushSize, voiceFileId, rushUrl };
+
+  return {
+    rawText,
+    mediaFileId,
+    assetKind,
+    filename,
+    mime,
+    width,
+    height,
+    rushFileId,
+    rushSize,
+    voiceFileId,
+    rushUrl,
+    mediaGroupId: msg.media_group_id ? String(msg.media_group_id) : "",
+    msgId: Number(msg.message_id || Date.now()),
+  };
 }
 
 async function handleMessage(msg, env) {
@@ -485,9 +1184,23 @@ async function handleMessage(msg, env) {
   const att = extractAttachments(msg);
   const rawText = att.rawText;
 
+  // Save incoming image atomically right away (even before album debounce)
+  if (att.mediaFileId) {
+    await saveProjectAsset(env, chatId, att.msgId, {
+      file_id: att.mediaFileId,
+      kind: att.assetKind || "screenshot",
+      caption: rawText.slice(0, 240),
+      filename: att.filename,
+      mime: att.mime,
+      width: att.width,
+      height: att.height,
+      ts: Date.now(),
+    });
+  }
+
   // Reply to an existing [VID:...] takes priority for revisions
   const replyParent = msg.reply_to_message;
-  if (replyParent) {
+  if (replyParent && !att.mediaGroupId) {
     const sourceText = `${replyParent.text || ""}\n${replyParent.caption || ""}`;
     const match = sourceText.match(/\[VID:([a-zA-Z0-9_-]+)\]/);
     if (match) {
@@ -507,23 +1220,6 @@ async function handleMessage(msg, env) {
     }
   }
 
-  if (/^\/(start|menu|help)\b/i.test(rawText) || rawText === "🎬 Menu Formats") {
-    await clearWizardState(env, chatId);
-    await sendMainMenu(env);
-    return;
-  }
-
-  if (/^\/status\b/i.test(rawText) || rawText === "📊 Statut") {
-    await handleStatus(env);
-    return;
-  }
-
-  if (/^\/cancel\b/i.test(rawText) || rawText === "❌ Annuler") {
-    await clearWizardState(env, chatId);
-    await tgSend(env, "❌ Demande annulée. Appuie sur <b>🎬 Menu Formats</b> quand tu es prêt.");
-    return;
-  }
-
   // Check Telegram 20 MB Bot API file size limit for uploaded videos
   if (att.rushFileId && att.rushSize > 20 * 1024 * 1024) {
     await tgSend(
@@ -534,6 +1230,82 @@ async function handleMessage(msg, env) {
     return;
   }
 
+  // Album handling: merge caption/text and send ONE consolidated reply after 1.1s
+  if (att.mediaGroupId) {
+    if (rawText) {
+      const project = await getProject(env, chatId);
+      if (rawText.length >= 200 || rawText.includes("\n")) {
+        project.user_script = rawText;
+      } else {
+        project.creative_notes = project.creative_notes ? `${project.creative_notes}\n${rawText}` : rawText;
+      }
+      await saveProject(env, chatId, project);
+    }
+    if (env.BOT_STATE) {
+      const ackKey = `mg_ack:${att.mediaGroupId}`;
+      const already = await env.BOT_STATE.get(ackKey);
+      if (already) return;
+      await env.BOT_STATE.put(ackKey, "1", { expirationTtl: 120 });
+      await new Promise((r) => setTimeout(r, 1100));
+    }
+    const project = await getProject(env, chatId);
+    const assets = await listProjectAssets(env, chatId);
+    if (rawText && rawText.length >= 40) {
+      await runBrainAgent(env, chatId, { ...att, rawText, mediaFileId: "" });
+      return;
+    }
+    await tgSend(
+      env,
+      `📸 <b>Album bien ajouté au dossier !</b>\n\n${summarizeProjectHtml(project, assets)}\n\nTu peux ajouter ton script, des notes créatives ou cliquer sur <b>🚀 Lancer</b>.`,
+      { reply_markup: buildProjectKeyboard(project, assets) }
+    );
+    return;
+  }
+
+  if (/^\/(start|menu|help)\b/i.test(rawText) || rawText === "🎬 Menu Formats") {
+    await sendMainMenu(env);
+    return;
+  }
+
+  if (/^\/status\b/i.test(rawText) || rawText === "📊 Statut") {
+    await handleStatus(env);
+    return;
+  }
+
+  if (/^\/dossier\b/i.test(rawText) || rawText === "📦 Dossier en cours") {
+    const project = await getProject(env, chatId);
+    const assets = await listProjectAssets(env, chatId);
+    if (!projectHasLaunchableContent(project, assets) && !project.mode) {
+      await tgSend(env, "📦 Ton dossier projet est vide pour l'instant.\nEnvoie-moi un script, une idée ou choisis un format !", {
+        reply_markup: buildFormatMenuInline(),
+      });
+      return;
+    }
+    await tgSend(env, summarizeProjectHtml(project, assets), {
+      reply_markup: buildProjectKeyboard(project, assets),
+    });
+    return;
+  }
+
+  if (/^\/go\b/i.test(rawText)) {
+    const project = await getProject(env, chatId);
+    const assets = await listProjectAssets(env, chatId);
+    if (!projectHasLaunchableContent(project, assets)) {
+      await tgSend(env, "⚠️ Rien à lancer encore dans le dossier ! Envoie un sujet, un script ou une note vocale.");
+      return;
+    }
+    const launched = await createBriefAndTriggerGenerate(env, chatId, project, assets);
+    const meta = MODE_META[launched.mode] || { icon: "🎬", label: launched.mode };
+    await tgSend(env, `${meta.icon} Génération <b>${escapeHtml(meta.label)}</b> lancée (${launched.brief.assets.length} média(s)).\n⏳ Suivi ci-dessous.`);
+    return;
+  }
+
+  if (/^\/cancel\b/i.test(rawText) || rawText === "❌ Annuler") {
+    await clearProject(env, chatId);
+    await tgSend(env, "🧹 Dossier vidé et demande annulée. Quand tu es prêt, envoie ton message ou clique <b>🎬 Menu Formats</b>.");
+    return;
+  }
+
   // Direct slash commands (/news, /concept, /chibi, /story3d, /pop, /docu, /saas, /montage)
   const cmdMatch = rawText.match(/^\/(new_news|news|new_concept|concept|chibi|story3d|pop|docu|saas|montage)\b(.*)$/is);
   if (cmdMatch) {
@@ -541,92 +1313,63 @@ async function handleMessage(msg, env) {
     if (mode === "new_news") mode = "news";
     if (mode === "new_concept") mode = "concept";
     const arg = (cmdMatch[2] || "").trim();
+    const project = await getProject(env, chatId);
+    const assets = await listProjectAssets(env, chatId);
+    project.mode = mode;
+    if (mode === "saas" && !project.aspect) project.aspect = "16:9";
+    if (att.voiceFileId) project.voice_file_ids.push(att.voiceFileId);
+    if (att.rushFileId) project.rush_file_id = att.rushFileId;
+    if (att.rushUrl && mode === "montage") project.rush_url = att.rushUrl;
 
-    if (mode === "montage") {
-      if (!att.rushFileId && !att.rushUrl) {
-        await startModeWizard(env, chatId, "montage", { topic: arg });
-        return;
-      }
-      await launchAndConfirm(env, chatId, {
-        mode: "montage",
-        topic: arg.replace(att.rushUrl, "").trim(),
-        rush_file_id: att.rushFileId,
-        rush_url: att.rushUrl,
-        aspect: "9:16",
+    if (!arg && !att.voiceFileId && !att.mediaFileId && !att.rushFileId && !projectHasLaunchableContent(project, assets) && mode !== "news") {
+      await saveProject(env, chatId, project);
+      const meta = MODE_META[mode];
+      await tgSend(env, `${meta.icon} <b>Format sélectionné : ${escapeHtml(meta.label)}</b>\n\n${meta.need}`, {
+        reply_markup: buildProjectKeyboard(project, assets),
       });
       return;
     }
 
-    if (!arg && !att.voiceFileId && !att.mediaFileId && mode !== "news") {
-      await startModeWizard(env, chatId, mode);
-      return;
-    }
-    await launchAndConfirm(env, chatId, {
-      mode,
-      topic: arg.toLowerCase() === "auto" ? "" : arg,
-      media_file_id: att.mediaFileId,
-      voice_file_id: att.voiceFileId,
-      aspect: mode === "saas" ? "16:9" : "9:16",
-    });
-    return;
-  }
-
-  // Stateful wizard flow
-  const wiz = await getWizardState(env, chatId);
-  if (wiz && wiz.mode) {
-    if (att.mediaFileId) wiz.media_file_id = att.mediaFileId;
-    if (att.rushFileId) wiz.rush_file_id = att.rushFileId;
-    if (att.rushUrl && wiz.mode === "montage") wiz.rush_url = att.rushUrl;
-    if (att.voiceFileId) wiz.voice_file_id = att.voiceFileId;
-    if (rawText) {
-      const cleaned = wiz.mode === "montage" && att.rushUrl ? rawText.replace(att.rushUrl, "").trim() : rawText;
-      if (cleaned) {
-        wiz.topic = wiz.topic ? `${wiz.topic} ${cleaned}`.trim() : cleaned;
-      }
-    }
-
-    if (wiz.mode === "montage") {
-      if (!wiz.rush_file_id && !wiz.rush_url) {
-        await setWizardState(env, chatId, wiz);
-        await tgSend(
-          env,
-          "📝 Consignes bien notées !\nEnvoie-moi maintenant ta <b>vidéo brute (rush)</b> (≤ 20 Mo ou lien Google Drive).",
-          { reply_markup: buildWizardPromptKeyboard("montage", wiz.aspect) }
-        );
-        return;
-      }
-      await launchAndConfirm(env, chatId, wiz);
-      return;
-    }
-
-    // Other 7 formats: if user sent ONLY a photo so far, save it and ask for topic/voice
-    if (!wiz.topic && !wiz.voice_file_id && wiz.media_file_id) {
-      await setWizardState(env, chatId, wiz);
+    // If user sent a long script with the command (e.g., `/chibi <long script>`), queue in project & ask if more captures/icons are coming
+    if (arg && (arg.length >= 220 || arg.includes("\n"))) {
+      project.user_script = arg;
+      await saveProject(env, chatId, project);
       await tgSend(
         env,
-        "📸 Image / logo bien reçu !\nÉcris-moi maintenant le sujet / message de la vidéo (ou envoie une note vocale 🎤, ou clique sur ⚡ <b>Sujet auto</b>).",
-        { reply_markup: buildWizardPromptKeyboard(wiz.mode, wiz.aspect) }
+        `📝 Script bien enregistré dans le dossier (<b>${escapeHtml(MODE_META[mode].label)}</b>).\n` +
+          `Tu peux maintenant m'envoyer tes captures 📸 / icônes ou cliquer sur <b>🚀 Lancer</b> !\n\n${summarizeProjectHtml(project, assets)}`,
+        { reply_markup: buildProjectKeyboard(project, assets) }
       );
       return;
     }
 
-    if (wiz.topic.toLowerCase() === "auto") wiz.topic = "";
-    await launchAndConfirm(env, chatId, wiz);
+    if (arg && arg.toLowerCase() !== "auto") {
+      project.topic = arg;
+    }
+    if (mode === "montage" && !project.rush_file_id && !project.rush_url) {
+      await saveProject(env, chatId, project);
+      await tgSend(env, "✂️ Envoie ta <b>vidéo brute (rush)</b> ici (≤ 20 Mo ou lien Google Drive).", {
+        reply_markup: buildProjectKeyboard(project, assets),
+      });
+      return;
+    }
+    const launched = await createBriefAndTriggerGenerate(env, chatId, project, assets);
+    const meta = MODE_META[launched.mode] || { icon: "🎬", label: launched.mode };
+    await tgSend(env, `${meta.icon} Génération <b>${escapeHtml(meta.label)}</b> lancée !\n⏳ Suivi en direct ci-dessous.`);
     return;
   }
 
-  // Fallback when user sends random text or video outside any active menu session
-  await sendMainMenu(env);
+  // Every natural message, single photo/icon, voice note, script or reference video goes through the AI Producer Brain
+  await runBrainAgent(env, chatId, att);
 }
+
+/* ==================== AI Image Endpoint + Legal / TikTok OAuth Pages ==================== */
 
 async function handleAiImage(request, env) {
   if (request.method !== "POST") {
     return new Response("Method Not Allowed", { status: 405 });
   }
-  const expected = String(env.IMAGE_API_SECRET || env.RUNNER_API_SECRET || env.TELEGRAM_WEBHOOK_SECRET || "").trim();
-  const auth = request.headers.get("Authorization") || "";
-  const token = auth.startsWith("Bearer ") ? auth.slice(7).trim() : "";
-  if (!expected || token !== expected) {
+  if (!isValidInternalBearer(request, env)) {
     return new Response("Unauthorized", { status: 401 });
   }
   if (!env.AI) {

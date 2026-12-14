@@ -6,8 +6,11 @@ import argparse
 import datetime as dt
 import html
 import json
+import os
 import pathlib
 from typing import Any
+
+import requests
 
 from automation.publish import format_publish_report_html, publish_all
 from automation.qa_gate import (
@@ -199,12 +202,63 @@ def _render_with_qa_loop(
     return storyboard, stats, qa_summary
 
 
+def _brief_api_url() -> str:
+    return (
+        os.environ.get("BRIEF_API_URL", "").strip()
+        or "https://actu-tech-telegram-webhook.houndjoobed.workers.dev/brief"
+    ).rstrip("/")
+
+
+def _worker_bearer() -> str:
+    return (
+        os.environ.get("IMAGE_API_SECRET", "").strip()
+        or os.environ.get("RUNNER_API_SECRET", "").strip()
+        or os.environ.get("TELEGRAM_WEBHOOK_SECRET", "").strip()
+    )
+
+
+def _fetch_worker_brief(brief_id: str) -> dict[str, Any]:
+    token = _worker_bearer()
+    headers = {"Authorization": f"Bearer {token}"} if token else {}
+    resp = requests.get(f"{_brief_api_url()}/{brief_id}", headers=headers, timeout=30)
+    resp.raise_for_status()
+    return resp.json()
+
+
+def _notify_worker_last_video(storyboard: VideoStoryboard) -> None:
+    token = _worker_bearer()
+    if not token:
+        return
+    try:
+        requests.post(
+            f"{_brief_api_url()}/last-video",
+            headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"},
+            json={
+                "video_id": storyboard.video_id,
+                "mode": storyboard.mode,
+                "title": storyboard.social.title,
+            },
+            timeout=15,
+        )
+    except Exception as exc:
+        print(f"[cli] last-video notify skipped: {exc}", flush=True)
+
+
 def cmd_generate(args: argparse.Namespace) -> None:
     brand = _load_json(BRAND_PATH, {})
     topics_cfg = _load_json(TOPICS_PATH, {"priority_queue": [], "concept_bank": []})
     history = _load_json(HISTORY_PATH, {"videos": []})
 
     topic_txt = str(getattr(args, "topic", "") or "").strip()
+    brief_id = str(getattr(args, "brief_id", "") or "").strip()
+    brief: dict[str, Any] = _fetch_worker_brief(brief_id) if brief_id else {}
+    if brief:
+        brief_topic = str(brief.get("topic") or "").strip()
+        if brief_topic and not topic_txt:
+            topic_txt = brief_topic
+        elif not topic_txt and brief.get("user_script"):
+            topic_txt = str(brief["user_script"]).strip().splitlines()[0][:160]
+
     reporter = TelegramStepReporter(mode=args.mode, action="generate", topic_hint=topic_txt)
     reporter.start("storyboard", "Préparation média & écriture scénario…")
 
@@ -212,27 +266,82 @@ def cmd_generate(args: argparse.Namespace) -> None:
         WORK_DIR.mkdir(parents=True, exist_ok=True)
         OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
         context_assets: dict[str, Any] = {}
-        aspect = str(getattr(args, "aspect", "") or "").strip()
+        aspect = str(getattr(args, "aspect", "") or brief.get("aspect") or "").strip()
         if aspect in ("9:16", "16:9"):
             context_assets["aspect_ratio"] = aspect
 
-        voice_fid = str(getattr(args, "voice_file_id", "") or "").strip()
-        if voice_fid:
-            vp = WORK_DIR / "topic_voice.ogg"
-            download_file(voice_fid, vp)
+        if brief.get("user_script"):
+            context_assets["user_script"] = str(brief["user_script"]).strip()
+        if brief.get("creative_notes"):
+            context_assets["creative_notes"] = str(brief["creative_notes"]).strip()
+        if brief.get("reference_spec"):
+            context_assets["reference_spec"] = brief["reference_spec"]
+
+        voice_fids: list[str] = list(brief.get("voice_file_ids") or [])
+        single_voice = str(getattr(args, "voice_file_id", "") or "").strip()
+        if single_voice and single_voice not in voice_fids:
+            voice_fids.append(single_voice)
+
+        voice_notes: list[str] = []
+        for idx, vfid in enumerate(voice_fids, 1):
+            vp = WORK_DIR / f"topic_voice_{idx}.ogg"
+            download_file(vfid, vp)
             transcribed = transcribe_telegram_voice(vp)
-            topic_txt = f"{topic_txt}\n{transcribed}".strip() if topic_txt else transcribed
+            if transcribed:
+                voice_notes.append(transcribed)
+        if voice_notes:
+            joined_voice = "\n".join(voice_notes)
+            topic_txt = f"{topic_txt}\n{joined_voice}".strip() if topic_txt else joined_voice
+            if context_assets.get("user_script"):
+                context_assets["creative_notes"] = (
+                    f"{context_assets.get('creative_notes', '')}\n[Note vocale] : {joined_voice}".strip()
+                )
             reporter.set_topic(topic_txt)
 
+        user_screenshots: list[dict[str, Any]] = []
+        user_icons: list[dict[str, Any]] = []
+        raw_assets = list(brief.get("assets") or [])
+        if raw_assets:
+            assets_dir = WORK_DIR / "user_assets"
+            assets_dir.mkdir(parents=True, exist_ok=True)
+            for idx, item in enumerate(raw_assets[:12], 1):
+                fid = str(item.get("file_id") or "").strip()
+                if not fid:
+                    continue
+                kind = "icon" if item.get("kind") == "icon" else "screenshot"
+                local_path = download_file(
+                    fid,
+                    assets_dir / f"{kind}_{idx:02d}.jpg",
+                    preserve_ext=True,
+                )
+                entry = {
+                    "index": len(user_icons) + 1 if kind == "icon" else len(user_screenshots) + 1,
+                    "path": str(local_path),
+                    "caption": str(item.get("caption") or "").strip(),
+                    "filename": str(item.get("filename") or local_path.name),
+                    "kind": kind,
+                }
+                if kind == "icon":
+                    user_icons.append(entry)
+                else:
+                    user_screenshots.append(entry)
+            if user_screenshots:
+                context_assets["user_screenshots"] = user_screenshots
+                context_assets["user_media_path"] = user_screenshots[0]["path"]
+            if user_icons:
+                context_assets["user_icons"] = user_icons
+                if "user_media_path" not in context_assets:
+                    context_assets["user_media_path"] = user_icons[0]["path"]
+
         media_fid = str(getattr(args, "media_file_id", "") or "").strip()
-        if media_fid:
-            mp = WORK_DIR / "user_media.jpg"
-            download_file(media_fid, mp)
+        if media_fid and "user_media_path" not in context_assets:
+            mp = download_file(media_fid, WORK_DIR / "user_media.jpg", preserve_ext=True)
             context_assets["user_media_path"] = str(mp)
             context_assets["media_file_id"] = media_fid
+            context_assets["user_screenshots"] = [{"index": 1, "path": str(mp), "caption": "", "filename": mp.name}]
 
-        rush_fid = str(getattr(args, "rush_file_id", "") or "").strip()
-        rush_url = str(getattr(args, "rush_url", "") or "").strip()
+        rush_fid = str(getattr(args, "rush_file_id", "") or brief.get("rush_file_id") or "").strip()
+        rush_url = str(getattr(args, "rush_url", "") or brief.get("rush_url") or "").strip()
         if rush_fid:
             rp = WORK_DIR / "rush_input.mp4"
             download_file(rush_fid, rp, max_mb=25)
@@ -298,6 +407,7 @@ def cmd_generate(args: argparse.Namespace) -> None:
         if args.send_telegram:
             send_video_for_approval(mp4_path, storyboard, render_stats=stats, qa_report=qa_summary)
             reporter.update("publish_bot", "done", "Vidéo prête et envoyée ci-dessous")
+            _notify_worker_last_video(storyboard)
 
         print(json.dumps(meta, ensure_ascii=False))
     except Exception as exc:
@@ -327,6 +437,7 @@ def cmd_notify(args: argparse.Namespace) -> None:
     if isinstance(rep_state, dict):
         reporter = TelegramStepReporter.from_state(rep_state)
         reporter.update("publish_bot", "done", "Archivé & vidéo envoyée ci-dessous")
+    _notify_worker_last_video(storyboard)
 
     print(f"Telegram notification sent for {storyboard.video_id}")
 
@@ -436,6 +547,18 @@ def cmd_reject(args: argparse.Namespace) -> None:
     print(f"Rejected {vid}")
 
 
+def cmd_analyze_reference(args: argparse.Namespace) -> None:
+    from automation.reference_analyzer import run_reference_analysis
+
+    res = run_reference_analysis(
+        brief_id=str(getattr(args, "brief_id", "") or "").strip(),
+        rush_file_id=str(getattr(args, "rush_file_id", "") or "").strip(),
+        rush_url=str(getattr(args, "rush_url", "") or "").strip(),
+        instructions=str(getattr(args, "instructions", "") or "").strip(),
+    )
+    print(json.dumps(res, ensure_ascii=False))
+
+
 def cmd_render_local(args: argparse.Namespace) -> None:
     brand = _load_json(BRAND_PATH, {})
     sb_path = pathlib.Path(args.storyboard)
@@ -458,6 +581,7 @@ def main() -> None:
         required=True,
     )
     p_gen.add_argument("--topic", default="")
+    p_gen.add_argument("--brief-id", default="")
     p_gen.add_argument("--media-file-id", default="")
     p_gen.add_argument("--rush-file-id", default="")
     p_gen.add_argument("--rush-url", default="")
@@ -494,6 +618,13 @@ def main() -> None:
     p_loc.add_argument("--storyboard", required=True)
     p_loc.add_argument("--out", default=str(OUTPUT_DIR / "local_test.mp4"))
     p_loc.set_defaults(func=cmd_render_local)
+
+    p_ref = sub.add_parser("analyze-reference")
+    p_ref.add_argument("--brief-id", default="")
+    p_ref.add_argument("--rush-file-id", default="")
+    p_ref.add_argument("--rush-url", default="")
+    p_ref.add_argument("--instructions", default="")
+    p_ref.set_defaults(func=cmd_analyze_reference)
 
     args = parser.parse_args()
     args.func(args)
