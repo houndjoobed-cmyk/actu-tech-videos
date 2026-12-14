@@ -793,7 +793,7 @@
       "version": 4,
       "status": "published",
       "created_at": "2026-12-14T17:00:00.000000+00:00",
-      "updated_at": "2026-12-14T19:39:25.580811+00:00",
+      "updated_at": "2026-12-14T19:59:53.743150+00:00",
       "topic_id": "rag-ai",
       "stats": {
         "duration_sec": 30.07,
@@ -831,8 +831,8 @@
           "id": "18178961890473601"
         },
         "tiktok": {
-          "status": "skipped",
-          "reason": "Secrets TikTok non configurés"
+          "status": "draft_inbox",
+          "id": "v_inbox_file~v2.7719251607984490518"
         }
       },
       "last_feedback": "Sur la première scène tu parles de chatgpt et de Claude mais je ne voie que le logo de Anthropic corrige ça."
