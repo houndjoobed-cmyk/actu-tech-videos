@@ -16,7 +16,7 @@ from pydantic import ValidationError
 
 from automation.schema import VideoMode, VideoStoryboard, build_outro_scene
 
-DEFAULT_MODEL = os.environ.get("GEMINI_MODEL", "").strip() or "gemini-4-hydrogen"
+DEFAULT_MODEL = os.environ.get("GEMINI_MODEL", "").strip() or "gemini-3-flash-preview"
 
 PHONETIC_GUIDE = """
 RÈGLES OBLIGATOIRES D'ORTHOGRAPHE ET DE VOIX OFF (`display` et `tts`) :
@@ -314,21 +314,28 @@ def _call_gemini_with_retry(
     client: genai.Client,
     contents: Any,
     config: types.GenerateContentConfig,
-    retries: int = 3,
+    retries: int = 2,
 ) -> Any:
     models: list[str] = [DEFAULT_MODEL]
     for extra in os.environ.get("GEMINI_FALLBACK_MODELS", "").split(","):
         m = extra.strip()
         if m and m not in models:
             models.append(m)
-    if "gemini-3.5-flash-lite" not in models:
-        models.append("gemini-3.5-flash-lite")
+    for fb in (
+        "gemini-3-flash-preview",
+        "gemini-3.5-flash-lite",
+        "gemini-3.1-flash-lite",
+        "gemini-4-hydrogen",
+        "gemini-3.5-flash",
+    ):
+        if fb not in models:
+            models.append(fb)
 
-    delays = [4, 10, 20]
+    delays = [3, 8]
     last_exc: Exception | None = None
 
     for idx, model_name in enumerate(models):
-        max_attempts = retries if idx == 0 else 2
+        max_attempts = max(1, min(2, retries))
         for attempt in range(max_attempts):
             try:
                 print(

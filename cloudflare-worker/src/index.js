@@ -689,7 +689,18 @@ async function callGeminiBrain(env, systemPrompt, history, userTurn) {
   const apiKey = String(env.GEMINI_API_KEY || "").trim();
   if (!apiKey) return null;
 
-  const models = [String(env.GEMINI_MODEL || "").trim() || "gemini-4-hydrogen", "gemini-3.5-flash-lite"];
+  const envModel = String(env.GEMINI_MODEL || "").trim();
+  const models = Array.from(
+    new Set(
+      [
+        envModel,
+        "gemini-3-flash-preview",
+        "gemini-3.5-flash-lite",
+        "gemini-3.1-flash-lite",
+        "gemini-4-hydrogen",
+      ].filter(Boolean)
+    )
+  );
   const contents = [];
   for (const h of history) {
     contents.push({
