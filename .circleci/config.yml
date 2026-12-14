@@ -42,6 +42,9 @@ parameters:
   voice_file_id:
     type: string
     default: ""
+  platforms:
+    type: string
+    default: ""
 
 commands:
   setup_python:
@@ -307,11 +310,13 @@ jobs:
           name: Download release assets and publish to 4 networks
           environment:
             PARAM_VIDEO_ID: << pipeline.parameters.video_id >>
+            PARAM_PLATFORMS: << pipeline.parameters.platforms >>
           command: |
             python - \<< 'PY'
             import os, subprocess
 
             vid = os.environ.get("PARAM_VIDEO_ID", "").strip()
+            platforms = os.environ.get("PARAM_PLATFORMS", "").strip()
             tag = f"video-{vid}"
             repo = (
                 os.environ.get("GITHUB_REPO", "").strip()
@@ -328,15 +333,15 @@ jobs:
                 ],
                 check=True,
             )
-            subprocess.run(
-                [
-                    "python", "-m", "automation.cli", "publish",
-                    "--storyboard", "output/storyboard.json",
-                    "--video", "output/video.mp4",
-                    "--public-url", public_url,
-                ],
-                check=True,
-            )
+            pub_cmd = [
+                "python", "-m", "automation.cli", "publish",
+                "--storyboard", "output/storyboard.json",
+                "--video", "output/video.mp4",
+                "--public-url", public_url,
+            ]
+            if platforms:
+                pub_cmd += ["--platforms", platforms]
+            subprocess.run(pub_cmd, check=True)
             subprocess.run(
                 [
                     "python", "-m", "automation.release_store", "sync-history",

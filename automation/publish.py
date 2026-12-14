@@ -189,11 +189,58 @@ def publish_instagram_reels(public_video_url: str | None, storyboard: VideoStory
     }
 
 
+def _worker_brief_url() -> str:
+    return (
+        os.environ.get("BRIEF_API_URL", "").strip()
+        or "https://actu-tech-telegram-webhook.houndjoobed.workers.dev/brief"
+    ).rstrip("/")
+
+
+def _worker_bearer() -> str:
+    return (
+        os.environ.get("IMAGE_API_SECRET", "").strip()
+        or os.environ.get("RUNNER_API_SECRET", "").strip()
+        or os.environ.get("TELEGRAM_WEBHOOK_SECRET", "").strip()
+    )
+
+
+def _load_kv_tiktok_refresh_token() -> str:
+    token = _worker_bearer()
+    if not token:
+        return ""
+    try:
+        resp = requests.get(
+            f"{_worker_brief_url()}/tiktok-token",
+            headers={"Authorization": f"Bearer {token}"},
+            timeout=10,
+        )
+        if resp.ok:
+            return str(resp.json().get("refresh_token") or "").strip()
+    except Exception:
+        pass
+    return ""
+
+
+def _save_kv_tiktok_refresh_token(new_rt: str) -> None:
+    token = _worker_bearer()
+    if not token or not new_rt.strip():
+        return
+    try:
+        requests.post(
+            f"{_worker_brief_url()}/tiktok-token",
+            headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"},
+            json={"refresh_token": new_rt.strip()},
+            timeout=10,
+        )
+    except Exception as exc:
+        print(f"[publish] failed to persist rotated TikTok refresh token to KV: {exc}", flush=True)
+
+
 def _refresh_tiktok_token_if_needed() -> str:
     access_token = os.environ.get("TIKTOK_ACCESS_TOKEN", "").strip()
     client_key = os.environ.get("TIKTOK_CLIENT_KEY", "").strip()
     client_secret = os.environ.get("TIKTOK_CLIENT_SECRET", "").strip()
-    refresh_token = os.environ.get("TIKTOK_REFRESH_TOKEN", "").strip()
+    refresh_token = _load_kv_tiktok_refresh_token() or os.environ.get("TIKTOK_REFRESH_TOKEN", "").strip()
 
     if client_key and client_secret and refresh_token:
         resp = requests.post(
@@ -207,8 +254,18 @@ def _refresh_tiktok_token_if_needed() -> str:
             },
             timeout=30,
         )
-        if resp.ok and resp.json().get("access_token"):
-            return str(resp.json()["access_token"])
+        try:
+            data = resp.json()
+        except Exception:
+            data = {}
+        if resp.ok and data.get("access_token"):
+            new_rt = str(data.get("refresh_token") or "").strip()
+            if new_rt and new_rt != refresh_token:
+                _save_kv_tiktok_refresh_token(new_rt)
+            return str(data["access_token"])
+        err_code = data.get("error") or resp.status_code
+        err_desc = data.get("error_description") or data.get("message") or resp.text[:160]
+        raise RuntimeError(f"TikTok OAuth ({err_code}): {err_desc}")
     return access_token
 
 
@@ -300,16 +357,30 @@ def publish_all(
     video_path: pathlib.Path,
     storyboard: VideoStoryboard,
     public_video_url: str | None = None,
+    platforms: list[str] | None = None,
+    already_published: dict[str, Any] | None = None,
 ) -> dict[str, dict[str, Any]]:
-    """Attempt publishing across all 4 platforms; isolate failures per platform."""
+    """Attempt publishing across requested platforms with anti-duplicate guard for already-published ones."""
     runners = {
         "youtube": lambda: publish_youtube(video_path, storyboard),
         "facebook": lambda: publish_facebook_reels(video_path, storyboard),
         "instagram": lambda: publish_instagram_reels(public_video_url, storyboard),
         "tiktok": lambda: publish_tiktok(video_path, storyboard),
     }
+    requested = [p.strip().lower() for p in (platforms or []) if p.strip()]
+    already = already_published or {}
     results: dict[str, dict[str, Any]] = {}
     for name, fn in runners.items():
+        if requested and name not in requested:
+            continue
+        prev = already.get(name) if isinstance(already.get(name), dict) else {}
+        if not requested and prev.get("status") == "published":
+            results[name] = {
+                "status": "skipped",
+                "reason": "Déjà publié (anti-doublon)",
+                "url": str(prev.get("url") or ""),
+            }
+            continue
         try:
             results[name] = fn()
         except Exception as exc:
@@ -318,7 +389,7 @@ def publish_all(
 
 
 def format_publish_report_html(storyboard: VideoStoryboard, results: dict[str, dict[str, Any]]) -> str:
-    """Format a readable French Telegram summary of the 4-network publish attempt."""
+    """Format a readable French Telegram summary of the multi-network publish attempt."""
     labels = {
         "youtube": "YouTube Shorts",
         "facebook": "Facebook Reels",
@@ -331,6 +402,8 @@ def format_publish_report_html(storyboard: VideoStoryboard, results: dict[str, d
         f"<code>[VID:{html.escape(storyboard.video_id)}]</code>\n",
     ]
     for key in ("youtube", "facebook", "instagram", "tiktok"):
+        if key not in results:
+            continue
         res = results.get(key, {"status": "skipped", "reason": "non exécuté"})
         st = res.get("status")
         lbl = labels[key]

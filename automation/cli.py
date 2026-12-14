@@ -926,13 +926,30 @@ def cmd_publish(args: argparse.Namespace) -> None:
     mp4_path = pathlib.Path(args.video)
     storyboard = VideoStoryboard.model_validate_json(sb_path.read_text(encoding="utf-8"))
 
-    results = publish_all(mp4_path, storyboard, public_video_url=args.public_url or None)
-    _upsert_history(history, storyboard, status="published", extra={"publish_results": results})
+    existing_entry = next((v for v in history.get("videos", []) if v.get("video_id") == storyboard.video_id), None)
+    existing_pub = dict((existing_entry or {}).get("publish_results") or {})
+    req_platforms = [p.strip().lower() for p in str(getattr(args, "platforms", "") or "").split(",") if p.strip()]
+    already_pub = None if getattr(args, "force", False) else existing_pub
+
+    results = publish_all(
+        mp4_path,
+        storyboard,
+        public_video_url=args.public_url or None,
+        platforms=req_platforms or None,
+        already_published=already_pub,
+    )
+    merged_results = dict(existing_pub)
+    for k, v in results.items():
+        if str(v.get("reason") or "") == "Déjà publié (anti-doublon)" and k in merged_results:
+            continue
+        merged_results[k] = v
+
+    _upsert_history(history, storyboard, status="published", extra={"publish_results": merged_results})
     _save_json(HISTORY_PATH, history)
 
     report_html = format_publish_report_html(storyboard, results)
     send_message(report_html, parse_mode="HTML")
-    _notify_worker_last_publish(storyboard, results)
+    _notify_worker_last_publish(storyboard, merged_results)
     print(json.dumps(results, ensure_ascii=False))
 
 
@@ -1018,6 +1035,8 @@ def main() -> None:
     p_pub.add_argument("--storyboard", default=str(OUTPUT_DIR / "storyboard.json"))
     p_pub.add_argument("--video", default=str(OUTPUT_DIR / "video.mp4"))
     p_pub.add_argument("--public-url", default="")
+    p_pub.add_argument("--platforms", default="")
+    p_pub.add_argument("--force", action="store_true")
     p_pub.set_defaults(func=cmd_publish)
 
     p_rej = sub.add_parser("reject")

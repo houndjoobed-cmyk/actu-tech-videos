@@ -367,6 +367,27 @@ async function handleBriefRoutes(request, env, url) {
     });
   }
 
+  if (path === "/brief/tiktok-token") {
+    if (request.method === "GET") {
+      const rt = String((await env.BOT_STATE.get("tiktok_refresh_token")) || "").trim();
+      return new Response(JSON.stringify({ refresh_token: rt }), {
+        status: 200,
+        headers: { "Content-Type": "application/json", "Cache-Control": "no-store" },
+      });
+    }
+    if (request.method === "POST") {
+      const body = await request.json().catch(() => ({}));
+      const rt = String(body.refresh_token || "").trim();
+      if (rt) {
+        await env.BOT_STATE.put("tiktok_refresh_token", rt, { expirationTtl: 31536000 });
+      }
+      return new Response(JSON.stringify({ ok: Boolean(rt) }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+    }
+  }
+
   const refMatch = path.match(/^\/brief\/([^/]+)\/reference$/);
   if (request.method === "POST" && refMatch) {
     const briefId = refMatch[1];
@@ -960,7 +981,9 @@ async function triggerAction(env, action, payload) {
     throw new Error("CIRCLECI_TOKEN manquant.");
   }
   if (action === "publish_video") {
-    return triggerCircleCi(env, { action: "publish", video_id: payload.video_id });
+    const params = { action: "publish", video_id: payload.video_id };
+    if (payload.platforms) params.platforms = String(payload.platforms).trim();
+    return triggerCircleCi(env, params);
   }
   if (action === "reject_video") {
     return triggerCircleCi(env, { action: "reject", video_id: payload.video_id });
@@ -1182,7 +1205,7 @@ RÈGLES D'OR DE DÉCISION (RÉFLÉCHIS AVANT D'AGIR) :
    - Préfère \`"prepare_revision"\` s'il pourrait ajouter des captures ou préciser sa demande (sauf s'il demande explicitement de lancer/appliquer maintenant -> \`"revise_video"\`).
    - N'utilise JAMAIS \`"prepare_revision"\` ou \`"revise_video"\` pour un message qui parle de TikTok, YouTube, Instagram, Facebook, des brouillons ou d'un problème de publication !
    - Utilise \`replied_video_id\` si présent, sinon \`lastVideo.video_id\`.
-6. "publish_video" / "reject_video" : uniquement sur demande explicite de publier ou rejeter une vidéo.
+6. "publish_video" / "reject_video" : uniquement sur demande explicite de publier ou rejeter une vidéo. Si l'utilisateur demande d'envoyer UNIQUEMENT sur un ou quelques réseaux (ex: "renvoie uniquement sur TikTok", "envoie sur TikTok seulement"), renseigne \`updates.platforms\` (ex: \`"tiktok"\` ou \`"tiktok,instagram"\`) pour ne pas republier en double sur les autres réseaux déjà publiés !
 7. "check_status" / "show_menu" / "clear_project" : statut CircleCI, menu visuel, ou vider le dossier.
 
 FORMAT DE RÉPONSE JSON STRICT UNIQUEMENT :
@@ -1197,7 +1220,8 @@ FORMAT DE RÉPONSE JSON STRICT UNIQUEMENT :
     "user_script": "UNIQUEMENT si l'utilisateur a collé le script texte directement dans le message ; si un PDF/DOCX/TXT est joint sans script collé dans le texte, mets STRICTEMENT null.",
     "creative_notes": "consignes créatives exprimées par l'utilisateur, sinon null",
     "feedback_text": "description exacte de la modification demandée pour prepare_revision/revise_video, sinon null",
-    "video_id": "id exact de la vidéo cible si applicable, sinon null"
+    "video_id": "id exact de la vidéo cible si applicable, sinon null",
+    "platforms": "all|tiktok|youtube|facebook|instagram ou liste séparée par virgules (ex: 'tiktok') uniquement pour publish_video, sinon null"
   }
 }`;
 
@@ -1425,7 +1449,8 @@ FORMAT DE RÉPONSE JSON STRICT UNIQUEMENT :
       await tgSend(env, msgOut);
       return;
     }
-    await triggerAction(env, act, { video_id: vid });
+    const platforms = upd.platforms && upd.platforms !== "all" ? String(upd.platforms).trim() : "";
+    await triggerAction(env, act, { video_id: vid, platforms });
     const msgOut = reply || `✅ Action effectuée sur <code>[VID:${escapeHtml(vid)}]</code>.`;
     await appendChatHistory(env, chatId, "assistant", msgOut);
     await tgSend(env, msgOut);
