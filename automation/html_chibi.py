@@ -653,7 +653,7 @@ def build_chibi_html(
                 scenes_html.append(f"""
   <section class="scene" id="scene-{sid}">
     <div style="position:absolute; top:{top_strike_y}px; width:720px; text-align:center;">
-      <div class="white-card" id="{sid}-paid" style="display:inline-block; position:relative; padding:13px 30px; font-size:23px; font-weight:800; color:#57534E;">
+      <div class="white-card" id="{sid}-paid" style="display:inline-block; position:relative; padding:13px 30px; font-size:23px; font-weight:800; color:#57534E; white-space:nowrap;">
         {struck}
         <span id="{sid}-strike" style="position:absolute; left:14px; right:14px; top:51%; height:4.2px; background:#EF4444; border-radius:4px; transform:scaleX(0); transform-origin:left;"></span>
       </div>
@@ -708,7 +708,7 @@ def build_chibi_html(
                 scenes_html.append(f"""
   <section class="scene" id="scene-{sid}">
     <div style="position:absolute; top:{top_strike_y}px; width:720px; text-align:center;">
-      <div class="white-card" id="{sid}-paid" style="display:inline-block; position:relative; padding:13px 28px; font-size:22px; font-weight:800; color:#57534E;">
+      <div class="white-card" id="{sid}-paid" style="display:inline-block; position:relative; padding:13px 28px; font-size:22px; font-weight:800; color:#57534E; white-space:nowrap;">
         {struck}
         <span id="{sid}-strike" style="position:absolute; left:14px; right:14px; top:51%; height:4.2px; background:#EF4444; border-radius:4px; transform:scaleX(0); transform-origin:left;"></span>
       </div>
@@ -749,7 +749,7 @@ def build_chibi_html(
                 scenes_html.append(f"""
   <section class="scene" id="scene-{sid}">
     <div style="position:absolute; top:{top_strike_y}px; width:720px; text-align:center;">
-      <div class="white-card" id="{sid}-paid" style="display:inline-block; position:relative; padding:13px 28px; font-size:22px; font-weight:800; color:#57534E;">
+      <div class="white-card" id="{sid}-paid" style="display:inline-block; position:relative; padding:13px 28px; font-size:22px; font-weight:800; color:#57534E; white-space:nowrap;">
         {struck}
         <span id="{sid}-strike" style="position:absolute; left:14px; right:14px; top:51%; height:4.2px; background:#EF4444; border-radius:4px; transform:scaleX(0); transform-origin:left;"></span>
       </div>

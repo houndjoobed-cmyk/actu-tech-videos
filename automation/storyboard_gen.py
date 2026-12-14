@@ -1077,6 +1077,44 @@ def transcribe_telegram_voice(audio_path: pathlib.Path) -> str:
     return transcript
 
 
+_MODE_REVISION_RULES: dict[str, str] = {
+    "chibi": (
+        "- Format `chibi` (@gregoire.la) : garde les accolades `{mot}` dans `display` pour les pilules indigo, "
+        "`data.chibi_pose`, `s01.data.rail_labels` / `data.rail_step`, `window.panels` et `outro.cta_keyword`."
+    ),
+    "news": (
+        "- Format `news` (documentaire cinématique) : conserve le même ton (`vous` ou celui du script), "
+        "`image_prompt` en anglais sur les scènes sans `screenshot_index`, `emphasis_word` (`hook`/`callout`) "
+        "et `stamp_text` (`limitation`/`checklist`)."
+    ),
+    "concept": (
+        "- Format `concept` (Apple UI / édito) : garde `data.chapter` (« 1 ... », « 2 ... », « 3 ... »), "
+        "n'utilise JAMAIS la couleur `'white'` dans `title_lines`, et préserve `window` / `user_icon_index`."
+    ),
+    "pop": (
+        "- Format `pop` (néo-brutaliste + mascotte) : conserve le tutoiement dynamique, `mascot_expr` sur `hook`/`callout`, "
+        "`window`/`screenshot_index` et `user_icon_index` / `icon_index`."
+    ),
+    "docu": (
+        "- Format `docu` (documentaire institutionnel) : garde les crochets `[mot]` dans `display` (surlignage jaune), "
+        "`image_prompt` en anglais sur les scènes illustrées sans capture, `chapters` / `rewind` si présents et `poster_title` sur `outro`."
+    ),
+    "saas": (
+        "- Format `saas` (Motion Design SaaS) : préserve `aspect_ratio`, les scènes `toggle` (`off_label`/`on_label`), "
+        "`window` / `cards4` / `big_stat` et `data.cta` sur `outro`."
+    ),
+    "story3d": (
+        "- Format `story3d` (3D Cutaway Zack D Films) : garde `type: \"shot\"` sur les scènes 1..N-1 et `type: \"outro\"` à la fin, "
+        "avec un `data.visual_prompt` détaillé en ANGLAIS (style Pixar/Blender sans texte dans l'image) et `data.screenshot_index` optionnel. "
+        "Ne transforme JAMAIS ces plans en `cards4` ou `versus`."
+    ),
+    "montage": (
+        "- Format `montage` (cut de rush utilisateur) : garde TOUTES les scènes avec `type: \"shot\"` (JAMAIS `outro` ni `cards4`), "
+        "des timecodes valides `data.start`, `data.end`, `data.zoom` (0 <= start < end, extraits du rush), et mets à jour `s01.kicker` si le titre accroche change."
+    ),
+}
+
+
 def revise_storyboard(
     storyboard: VideoStoryboard,
     feedback_text: str,
@@ -1144,7 +1182,13 @@ def revise_storyboard(
         else f"L'utilisateur a regardé la v{storyboard.version} de la vidéo sur Telegram et demande ces modifications précises :"
     )
 
-    scene_guide = CHIBI_SCENE_CATALOG_GUIDE if storyboard.mode == "chibi" else SCENE_CATALOG_GUIDE
+    if storyboard.mode == "chibi":
+        scene_guide = CHIBI_SCENE_CATALOG_GUIDE
+    elif storyboard.mode in ("story3d", "montage"):
+        scene_guide = ""
+    else:
+        scene_guide = SCENE_CATALOG_GUIDE
+    mode_rule = _MODE_REVISION_RULES.get(storyboard.mode, "")
     ctx_assets = storyboard.context_assets or {}
     has_user_script = bool(str(ctx_assets.get("user_script") or "").strip() or ctx_assets.get("user_pdfs"))
     revise_media_parts = (
@@ -1164,12 +1208,17 @@ def revise_storyboard(
             "(texte affiché à l'écran, badge, tableau, terminal, flèches, cercles rouges ou annotations) "
             "et retrouve la ou les scènes exactes (`s01`, `s02`, ...) dans le STORYBOARD ACTUEL ci-dessous qui correspondent à ce visuel.\n"
             "- Corrige directement ces scènes ciblées (`visual_type`, `title`, `subtitle`, `display`, `tts`, "
-            "`badge`, `ui_card`, `terminal_lines`, `flow_steps`, `stat_value`, `screenshot_index`, `icon_index`, `asset_query`, etc.).\n"
+            "`badge`, `ui_card`, `terminal_lines`, `flow_steps`, `stat_value`, `screenshot_index`, `icon_index`, `asset_query`, `visual_prompt`, etc.).\n"
             "- ATTENTION : ne mets JAMAIS une `CAPTURE D'ERREUR / RETOUR UTILISATEUR #i` dans `screenshot_index` ou `icon_index` du storyboard ; "
             "seules les pièces originales `CAPTURE #k` / `ICÔNE #k` (si présentes) servent à afficher des médias dans la vidéo.\n"
         )
 
     all_media_parts = feedback_img_parts + revise_media_parts
+    outro_rule = (
+        "Garde TOUTES les scènes en `type: \"shot\"` numérotées séquentiellement (`s01`, `s02`, ...)."
+        if storyboard.mode == "montage"
+        else "Garde la dernière scène de type `outro` et les scènes numérotées séquentiellement (`s01`, `s02`, ...)."
+    )
 
     prompt = f"""Tu es le monteur vidéo de « {brand['brand_name']} ».
 {role_intro}
@@ -1177,6 +1226,9 @@ def revise_storyboard(
 CORRECTIONS REQUISES :
 « {effective_feedback} »
 {fb_images_note}
+RÈGLES DU FORMAT `{storyboard.mode}` :
+{mode_rule}
+
 STORYBOARD ACTUEL (JSON) :
 {storyboard.model_dump_json(indent=2)}
 
@@ -1187,8 +1239,8 @@ STORYBOARD ACTUEL (JSON) :
 CONSIGNES :
 1. Applique EXACTEMENT les corrections demandées (raccourcir un label, fixer un tableau/barre/badge/texte montré sur la capture d'erreur, passer une requête en français, corriger les index CAPTURE # / ICÔNE #, supprimer toute donnée hors-sujet, etc.).
 2. CONSERVE LE MÊME NOMBRE DE SCÈNES ({len(storyboard.scenes)}) et le MÊME SUJET/SCRIPT d'origine (« {storyboard.topic} »). NE CRÉE JAMAIS une nouvelle vidéo méta qui parle de la correction elle-même !
-3. Conserve les autres scènes intactes pour ne pas casser ce qui fonctionne déjà, et préserve tous les `screenshot_index`, `icon_index`, `left_icon_index`, `right_icon_indices`, `flow_icons` et médias d'origine sur toutes les scènes non visées par la correction.
-4. Garde la dernière scène de type `outro` et les scènes numérotées séquentiellement (`s01`, `s02`, ...).
+3. Conserve les autres scènes intactes pour ne pas casser ce qui fonctionne déjà, et préserve tous les `screenshot_index`, `icon_index`, `user_icon_index`, `left_icon_index`, `right_icon_indices`, `flow_icons` et médias d'origine sur toutes les scènes non visées par la correction.
+4. {outro_rule}
 5. Garde `version` à {target_version}.
 6. Retourne UNIQUEMENT le JSON complet mis à jour.
 """
@@ -1207,4 +1259,27 @@ CONSIGNES :
     )
     updated.video_id = storyboard.video_id
     updated.version = target_version
+    if storyboard.mode == "montage":
+        ctx_out = dict(updated.context_assets or {})
+        synced_segs = []
+        for sc in updated.scenes:
+            s_val = sc.data.get("start")
+            e_val = sc.data.get("end")
+            try:
+                sf = float(s_val)
+                ef = float(e_val)
+                if ef > sf >= 0.0:
+                    synced_segs.append({
+                        "start": round(sf, 3),
+                        "end": round(ef, 3),
+                        "label": str(sc.kicker or sc.display or "Plan")[:24],
+                        "zoom": float(sc.data.get("zoom") or 1.0),
+                    })
+            except (TypeError, ValueError):
+                pass
+        if synced_segs:
+            ctx_out["keep_segments"] = synced_segs
+        if updated.scenes and updated.scenes[0].kicker:
+            ctx_out["hook_title"] = str(updated.scenes[0].kicker).strip()[:30].upper()
+        updated.context_assets = ctx_out
     return updated, effective_feedback

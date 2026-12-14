@@ -359,8 +359,13 @@ def _rehydrate_context_assets(
         if isinstance(it, dict)
     )
     eff_source_id = str(ctx.get("source_brief_id") or source_brief_id or "").strip()
+    need_rush = bool(
+        (storyboard.mode == "montage" or ctx.get("rush_file_id") or ctx.get("rush_url"))
+        and not (ctx.get("rush_local_path") and pathlib.Path(str(ctx["rush_local_path"])).is_file())
+    )
     if eff_source_id and (
         has_missing
+        or need_rush
         or (not ctx.get("user_screenshots") and not ctx.get("user_icons") and not ctx.get("user_pdfs"))
     ):
         try:
@@ -373,6 +378,14 @@ def _rehydrate_context_assets(
             ctx["source_brief_id"] = eff_source_id
             if not ctx.get("user_script") and orig_brief.get("user_script"):
                 ctx["user_script"] = str(orig_brief["user_script"]).strip()
+            if not ctx.get("creative_notes") and orig_brief.get("creative_notes"):
+                ctx["creative_notes"] = str(orig_brief["creative_notes"]).strip()
+            if not ctx.get("reference_spec") and orig_brief.get("reference_spec"):
+                ctx["reference_spec"] = orig_brief["reference_spec"]
+            if not ctx.get("rush_file_id") and orig_brief.get("rush_file_id"):
+                ctx["rush_file_id"] = str(orig_brief["rush_file_id"]).strip()
+            if not ctx.get("rush_url") and orig_brief.get("rush_url"):
+                ctx["rush_url"] = str(orig_brief["rush_url"]).strip()
             raw_docs = list(orig_brief.get("script_docs") or [])
             if raw_docs and not any(
                 str(p.get("path") or "") and pathlib.Path(str(p["path"])).is_file()
@@ -469,6 +482,25 @@ def _rehydrate_context_assets(
         )
         if first_icon:
             ctx["user_media_path"] = first_icon
+
+    # Rehydrate rush video if montage (or if rush_file_id / rush_url present) in fresh container
+    if (storyboard.mode == "montage" or ctx.get("rush_file_id") or ctx.get("rush_url")) and not (
+        ctx.get("rush_local_path") and pathlib.Path(str(ctx["rush_local_path"])).is_file()
+    ):
+        rp = work_dir / "rush_input.mp4"
+        rush_fid = str(ctx.get("rush_file_id") or "").strip()
+        rush_url = str(ctx.get("rush_url") or "").strip()
+        try:
+            if rush_fid:
+                download_file(rush_fid, rp, max_mb=25)
+                ctx["rush_local_path"] = str(rp)
+            elif rush_url:
+                from automation.html_utils import download_url_file
+
+                download_url_file(rush_url, rp, max_mb=250)
+                ctx["rush_local_path"] = str(rp)
+        except Exception as exc:
+            print(f"[cli] rehydrate rush video failed: {exc}", flush=True)
 
     storyboard.context_assets = ctx
 

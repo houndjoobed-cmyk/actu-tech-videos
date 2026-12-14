@@ -179,11 +179,11 @@ def pick_asset_uri(
 
 
 def format_stat_value(d: dict[str, Any], fallback: str = "0") -> str:
-    """Format stat_prefix + stat_value + stat_suffix without dropping explicit 0 values."""
+    """Format stat_prefix + stat_value + stat_suffix without splitting unit across lines."""
     val = d.get("stat_value")
     if val is None or (isinstance(val, str) and not val.strip()):
-        return fallback
-    return f"{d.get('stat_prefix', '')}{val}{d.get('stat_suffix', '')}".strip()
+        return fallback.replace(" ", "\u00a0")
+    return f"{d.get('stat_prefix', '')}{val}{d.get('stat_suffix', '')}".strip().replace(" ", "\u00a0")
 
 
 def extract_cta_keyword(d: dict[str, Any], display: str) -> str:
