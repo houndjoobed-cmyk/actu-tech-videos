@@ -16,6 +16,7 @@ from automation.html_utils import (
     TERRACOTTA_HEX,
     _extract_chapter,
     _guess_brand_slug,
+    _guess_brand_slugs,
     _pick_icon_slug,
     _safe_float,
     _smart_truncate,
@@ -103,9 +104,9 @@ def build_concept_html(
         return _uri(icon_cache[key])
 
     for sc in storyboard.scenes:
-        slug = _guess_brand_slug(storyboard, sc)
-        if slug and slug not in logo_cache:
-            logo_cache[slug] = fetch_brand_logo(slug, media_dir / f"logo_{slug}.png")
+        for s_item in _guess_brand_slugs(storyboard, sc, max_logos=3):
+            if s_item and s_item not in logo_cache:
+                logo_cache[s_item] = fetch_brand_logo(s_item, media_dir / f"logo_{s_item}.png")
 
     ctx = storyboard.context_assets or {}
     screenshot_uris = collect_screenshot_uris(ctx)
@@ -181,8 +182,10 @@ def build_concept_html(
         prev_ch_num = ch_num
         events = [(0.01, "swoosh", 0.42)] if chapter_changed else [(0.01, "pop_soft", 0.24)]
 
-        slug = _guess_brand_slug(storyboard, sc)
+        slugs = _guess_brand_slugs(storyboard, sc, max_logos=3)
+        slug = slugs[0] if slugs else ""
         logo_uri = _uri(logo_cache.get(slug)) if slug else ""
+        hook_logo_uris = [_uri(logo_cache.get(s_item)) for s_item in slugs if _uri(logo_cache.get(s_item))]
         title_html = _render_title_html(sc)
         body_html = ""
         spec: dict[str, Any] = {
@@ -201,15 +204,24 @@ def build_concept_html(
             hook_ico_uri = get_icon_uri(hook_ico_slug, TERRACOTTA_HEX)
             user_hook_ic = pick_asset_uri(sc.data.get("left_icon_index") or sc.data.get("icon_index"), icon_uris)
             hook_shot = pick_asset_uri(sc.data.get("screenshot_index"), screenshot_uris)
-            if user_hook_ic:
-                tile_inner = f'<img src="{html.escape(user_hook_ic)}" class="tile-logo" alt="" />'
-            elif logo_uri:
-                tile_inner = f'<img src="{html.escape(logo_uri)}" class="tile-logo" alt="" />'
-            elif hook_ico_uri:
-                tile_inner = f'<div class="tile-tint"><img src="{html.escape(hook_ico_uri)}" class="tile-ico" alt="" /></div>'
+            use_multi_row = not user_hook_ic and len(hook_logo_uris) >= 2
+            if use_multi_row:
+                tiles_inner = "".join(
+                    f'<div class="app-tile app-tile-multi"><img src="{html.escape(u)}" class="tile-logo" alt="" /></div>'
+                    for u in hook_logo_uris[:3]
+                )
+                tile_block_html = f'<div class="app-tile-row anim-item" id="{sid}-tile">{tiles_inner}</div>'
             else:
-                lbl = html.escape(str(slug or sc.data.get("mascot_label") or "IA")[:4].upper())
-                tile_inner = f'<div class="tile-dark">{lbl}</div>'
+                if user_hook_ic:
+                    tile_inner = f'<img src="{html.escape(user_hook_ic)}" class="tile-logo" alt="" />'
+                elif logo_uri:
+                    tile_inner = f'<img src="{html.escape(logo_uri)}" class="tile-logo" alt="" />'
+                elif hook_ico_uri:
+                    tile_inner = f'<div class="tile-tint"><img src="{html.escape(hook_ico_uri)}" class="tile-ico" alt="" /></div>'
+                else:
+                    lbl = html.escape(str(slug or sc.data.get("mascot_label") or "IA")[:4].upper())
+                    tile_inner = f'<div class="tile-dark">{lbl}</div>'
+                tile_block_html = f'<div class="app-tile anim-item" id="{sid}-tile">{tile_inner}</div>'
 
             badge_txt = html.escape(_smart_truncate(str(sc.data.get("badge_text") or "L'ESSENTIEL"), 24))
             sub_txt = html.escape(_smart_truncate(str(sc.data.get("hook_sub") or sc.data.get("hook_question") or storyboard.topic), 64))
@@ -231,7 +243,7 @@ def build_concept_html(
             )
             body_html = f"""
               <div class="hook-wrap">
-                <div class="app-tile anim-item" id="{sid}-tile">{tile_inner}</div>
+                {tile_block_html}
                 <div class="pill-badge anim-item" id="{sid}-badge">{badge_txt}</div>
                 {ctx_card_html}
               </div>
@@ -725,7 +737,10 @@ html, body {{
   box-shadow: 0 18px 40px rgba(38,28,18,0.14);
   display: flex; align-items: center; justify-content: center; padding: 24px;
 }}
+.app-tile-row {{ display: flex; align-items: center; justify-content: center; gap: 20px; }}
+.app-tile-multi {{ width: 124px; height: 124px; border-radius: 28px; padding: 18px; }}
 .tile-logo {{ width: 104px; height: 104px; object-fit: contain; border-radius: 20px; }}
+.app-tile-multi .tile-logo {{ width: 76px; height: 76px; border-radius: 16px; }}
 .tile-tint {{
   width: 112px; height: 112px; border-radius: 26px; background: rgba(200,109,81,0.13);
   display: flex; align-items: center; justify-content: center;

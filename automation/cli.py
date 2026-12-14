@@ -231,6 +231,16 @@ def _notify_worker_last_video(storyboard: VideoStoryboard) -> None:
     if not token:
         return
     ctx = storyboard.context_assets or {}
+    scenes_summary = [
+        {
+            "id": s.id,
+            "type": s.type,
+            "kicker": s.kicker[:32],
+            "display": s.display[:90],
+            "brand_logos": s.data.get("brand_logos") or ([] if not s.data.get("brand_logo") else [s.data["brand_logo"]]),
+        }
+        for s in storyboard.scenes[:12]
+    ]
     try:
         requests.post(
             f"{_brief_api_url()}/last-video",
@@ -240,11 +250,32 @@ def _notify_worker_last_video(storyboard: VideoStoryboard) -> None:
                 "mode": storyboard.mode,
                 "title": storyboard.social.title,
                 "source_brief_id": str(ctx.get("source_brief_id") or ""),
+                "scenes_summary": scenes_summary,
             },
             timeout=15,
         )
     except Exception as exc:
         print(f"[cli] last-video notify skipped: {exc}", flush=True)
+
+
+def _notify_worker_last_publish(storyboard: VideoStoryboard, results: dict[str, dict[str, Any]]) -> None:
+    token = _worker_bearer()
+    if not token:
+        return
+    try:
+        requests.post(
+            f"{_brief_api_url()}/last-publish",
+            headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"},
+            json={
+                "video_id": storyboard.video_id,
+                "title": storyboard.social.title,
+                "results": results,
+                "tiktok_publish_mode": os.environ.get("TIKTOK_PUBLISH_MODE", "inbox"),
+            },
+            timeout=15,
+        )
+    except Exception as exc:
+        print(f"[cli] last-publish notify skipped: {exc}", flush=True)
 
 
 def _extract_docx_text(docx_path: pathlib.Path) -> str:
@@ -881,6 +912,7 @@ def cmd_revise(args: argparse.Namespace) -> None:
                 qa_report=qa_summary,
             )
             reporter.update("publish_bot", "done", f"v{updated_sb.version} envoyée ci-dessous")
+            _notify_worker_last_video(updated_sb)
 
         print(json.dumps(meta, ensure_ascii=False))
     except Exception as exc:
@@ -900,6 +932,7 @@ def cmd_publish(args: argparse.Namespace) -> None:
 
     report_html = format_publish_report_html(storyboard, results)
     send_message(report_html, parse_mode="HTML")
+    _notify_worker_last_publish(storyboard, results)
     print(json.dumps(results, ensure_ascii=False))
 
 

@@ -40,7 +40,8 @@ Chaque titre (`title_lines`) contient 1 à 2 lignes max, courtes (<= 16 caractè
      "mascot_expr": "wink" | "happy" | "smug" | "worry",
      "mascot_label": "IA" (ou "4", "!", "CYB" — max 3 caractères),
      "badge_text": "NOUVEAU !" (ou "ALERTE !", "ESSENTIEL", max 16 car.),
-     "icon": "star" | "ai" | "shield" | "rocket" | "code" | "api" | "chart" | "flask" | "phone"
+     "icon": "star" | "ai" | "shield" | "rocket" | "code" | "api" | "chart" | "flask" | "phone",
+     "brand_logos": ["openai", "anthropic"] // optionnel : 1 à 3 logos de marques affichés côte à côte (ex: chatgpt/openai, claude/anthropic, google/gemini, github, docker)
    }
 
 2. `cards4` (3 ou 4 cartes empilées avec icône)
@@ -263,9 +264,12 @@ def _get_client() -> genai.Client:
     if not api_key:
         raise RuntimeError("Variable d'environnement GEMINI_API_KEY manquante.")
     try:
-        return genai.Client(api_key=api_key, http_options=types.HttpOptions(timeout=65_000))
+        return genai.Client(api_key=api_key, http_options=types.HttpOptions(api_version="v1beta", timeout=65_000))
     except TypeError:
-        return genai.Client(api_key=api_key)
+        try:
+            return genai.Client(api_key=api_key, http_options=types.HttpOptions(timeout=65_000))
+        except TypeError:
+            return genai.Client(api_key=api_key)
 
 
 def _extract_json(raw_text: str) -> dict[str, Any]:
@@ -1089,7 +1093,8 @@ _MODE_REVISION_RULES: dict[str, str] = {
     ),
     "concept": (
         "- Format `concept` (Apple UI / édito) : garde `data.chapter` (« 1 ... », « 2 ... », « 3 ... »), "
-        "n'utilise JAMAIS la couleur `'white'` dans `title_lines`, et préserve `window` / `user_icon_index`."
+        "n'utilise JAMAIS la couleur `'white'` dans `title_lines`, préserve `window` / `user_icon_index`, "
+        "et si plusieurs marques/outils sont cités sur `hook` (ex. ChatGPT et Claude), renseigne `data.brand_logos` (ex: `[\"openai\", \"anthropic\"]`)."
     ),
     "pop": (
         "- Format `pop` (néo-brutaliste + mascotte) : conserve le tutoiement dynamique, `mascot_expr` sur `hook`/`callout`, "
@@ -1245,6 +1250,7 @@ CONSIGNES :
 6. Retourne UNIQUEMENT le JSON complet mis à jour.
 """
 
+    before_scenes_dump = [s.model_dump() for s in storyboard.scenes]
     updated = _generate_json_with_retry(
         client=client,
         prompt=prompt,
@@ -1257,6 +1263,36 @@ CONSIGNES :
         context_assets=storyboard.context_assets,
         media_parts=all_media_parts or None,
     )
+    after_scenes_dump = [s.model_dump() for s in updated.scenes]
+    if not qa_mode and after_scenes_dump == before_scenes_dump:
+        print("[storyboard_gen] Revision produced no scene diff, retrying once with strict diff instruction...", flush=True)
+        retry_prompt = (
+            f"{prompt}\n\nATTENTION CRITIQUE : ta réponse précédente n'a effectué AUCUN changement dans `scenes`. "
+            "Tu DOIS modifier concrètement la ou les scènes visées par la demande (ex: `data.brand_logos`, `title_lines`, `display`, `tts`, `data`) !"
+        )
+        updated = _generate_json_with_retry(
+            client=client,
+            prompt=retry_prompt,
+            video_id=storyboard.video_id,
+            mode=storyboard.mode,
+            topic_hint=storyboard.topic,
+            brand=brand,
+            enforce_brand_outro=(not touches_outro and not has_user_script and storyboard.mode in ("news", "concept", "pop")),
+            aspect_ratio=storyboard.aspect_ratio,
+            context_assets=storyboard.context_assets,
+            media_parts=all_media_parts or None,
+        )
+        after_scenes_dump = [s.model_dump() for s in updated.scenes]
+
+    changed_ids = [
+        sc_a.get("id")
+        for sc_b, sc_a in zip(before_scenes_dump, after_scenes_dump)
+        if sc_b != sc_a
+    ]
+    if len(after_scenes_dump) != len(before_scenes_dump):
+        changed_ids.append(f"count:{len(before_scenes_dump)}->{len(after_scenes_dump)}")
+    print(f"[storyboard_gen] Revised scenes changed: {changed_ids}", flush=True)
+
     updated.video_id = storyboard.video_id
     updated.version = target_version
     if storyboard.mode == "montage":

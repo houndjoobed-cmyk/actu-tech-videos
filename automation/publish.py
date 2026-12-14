@@ -339,7 +339,10 @@ def format_publish_report_html(storyboard: VideoStoryboard, results: dict[str, d
             extra = f' — <a href="{html.escape(url)}">Voir</a>' if url else ""
             lines.append(f"✅ <b>{lbl}</b> : Publié{extra}")
         elif st == "draft_inbox":
-            lines.append(f"📥 <b>{lbl}</b> : Envoyé dans tes brouillons TikTok (vérifie ta notif TikTok)")
+            lines.append(
+                f"📥 <b>{lbl}</b> : Envoyé en <b>Boîte de réception → Notifications système</b> du compte TikTok Sandbox "
+                "(pas dans Profil → Brouillons ; ouvre les notifications dans l'app TikTok sur le compte Sandbox)."
+            )
         elif st == "skipped":
             lines.append(f"⏭️ <b>{lbl}</b> : Ignoré ({html.escape(str(res.get('reason', '')))})")
         else:

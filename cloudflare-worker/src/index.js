@@ -319,15 +319,8 @@ async function handleBriefRoutes(request, env, url) {
     const body = await request.json().catch(() => ({}));
     const chatId = String(body.chat_id || env.TELEGRAM_CHAT_ID || "").trim();
     if (body.video_id) {
-      let sourceBriefId = String(body.source_brief_id || "").trim();
-      if (!sourceBriefId) {
-        const rawLastBrief = await env.BOT_STATE.get(`last_brief:${chatId}`);
-        if (rawLastBrief) {
-          try {
-            sourceBriefId = String(JSON.parse(rawLastBrief)?.brief_id || "");
-          } catch {}
-        }
-      }
+      const sourceBriefId = String(body.source_brief_id || "").trim();
+      const scenesSummary = Array.isArray(body.scenes_summary) ? body.scenes_summary.slice(0, 14) : [];
       await env.BOT_STATE.put(
         `last_video:${chatId}`,
         JSON.stringify({
@@ -335,6 +328,7 @@ async function handleBriefRoutes(request, env, url) {
           mode: String(body.mode || ""),
           title: String(body.title || ""),
           source_brief_id: sourceBriefId,
+          scenes_summary: scenesSummary,
           updated_at: new Date().toISOString(),
         }),
         { expirationTtl: 604800 }
@@ -344,6 +338,28 @@ async function handleBriefRoutes(request, env, url) {
           expirationTtl: 604800,
         });
       }
+    }
+    return new Response(JSON.stringify({ ok: true }), {
+      status: 200,
+      headers: { "Content-Type": "application/json" },
+    });
+  }
+
+  if (request.method === "POST" && path === "/brief/last-publish") {
+    const body = await request.json().catch(() => ({}));
+    const chatId = String(body.chat_id || env.TELEGRAM_CHAT_ID || "").trim();
+    if (body.video_id) {
+      await env.BOT_STATE.put(
+        `last_publish:${chatId}`,
+        JSON.stringify({
+          video_id: String(body.video_id),
+          title: String(body.title || ""),
+          results: body.results || {},
+          tiktok_publish_mode: String(body.tiktok_publish_mode || "inbox"),
+          updated_at: new Date().toISOString(),
+        }),
+        { expirationTtl: 604800 }
+      );
     }
     return new Response(JSON.stringify({ ok: true }), {
       status: 200,
@@ -492,7 +508,7 @@ async function getChatHistory(env, chatId) {
   if (!raw) return [];
   try {
     const arr = JSON.parse(raw);
-    return Array.isArray(arr) ? arr.slice(-12) : [];
+    return Array.isArray(arr) ? arr.slice(-20) : [];
   } catch {
     return [];
   }
@@ -502,12 +518,23 @@ async function appendChatHistory(env, chatId, role, text) {
   if (!env.BOT_STATE || !text) return;
   const hist = await getChatHistory(env, chatId);
   hist.push({ role, text: String(text).slice(0, 1200), ts: Date.now() });
-  await env.BOT_STATE.put(`chat_history:${chatId}`, JSON.stringify(hist.slice(-12)), { expirationTtl: HISTORY_TTL });
+  await env.BOT_STATE.put(`chat_history:${chatId}`, JSON.stringify(hist.slice(-20)), { expirationTtl: HISTORY_TTL });
 }
 
 async function getLastVideo(env, chatId) {
   if (!env.BOT_STATE) return null;
   const raw = await env.BOT_STATE.get(`last_video:${chatId}`);
+  if (!raw) return null;
+  try {
+    return JSON.parse(raw);
+  } catch {
+    return null;
+  }
+}
+
+async function getLastPublish(env, chatId) {
+  if (!env.BOT_STATE) return null;
+  const raw = await env.BOT_STATE.get(`last_publish:${chatId}`);
   if (!raw) return null;
   try {
     return JSON.parse(raw);
@@ -815,7 +842,7 @@ async function createBriefAndTriggerGenerate(env, chatId, project, assets) {
     aspect,
   });
 
-  await clearProject(env, chatId, true);
+  await clearProject(env, chatId, false);
   return { briefId, mode, aspect, brief };
 }
 
@@ -995,11 +1022,11 @@ async function callGeminiBrain(env, systemPrompt, history, userTurn) {
     new Set(
       [
         envModel,
-        "gemini-4-hydrogen",
-        "gemini-3.1-pro-preview",
         "gemini-3-flash-preview",
         "gemini-3.5-flash-lite",
         "gemini-3.1-flash-lite",
+        "gemini-4-hydrogen",
+        "gemini-3.1-pro-preview",
       ].filter(Boolean)
     )
   );
@@ -1019,12 +1046,12 @@ async function callGeminiBrain(env, systemPrompt, history, userTurn) {
         {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          signal: AbortSignal.timeout(12000),
+          signal: AbortSignal.timeout(15000),
           body: JSON.stringify({
             systemInstruction: { parts: [{ text: systemPrompt }] },
             contents,
             generationConfig: {
-              temperature: 0.45,
+              temperature: 0.35,
               responseMimeType: "application/json",
             },
           }),
@@ -1070,7 +1097,7 @@ async function callWorkersAiBrain(env, systemPrompt, history, userTurn) {
   return null;
 }
 
-async function runBrainAgent(env, chatId, att, modeHint = "") {
+async function runBrainAgent(env, chatId, att, modeHint = "", replyCtx = null) {
   await tgApi(env, "sendChatAction", { chat_id: chatId, action: "typing" }).catch(() => {});
 
   const project = await getProject(env, chatId);
@@ -1081,6 +1108,7 @@ async function runBrainAgent(env, chatId, att, modeHint = "") {
   const assets = await listProjectAssets(env, chatId);
   const history = await getChatHistory(env, chatId);
   const lastVideo = await getLastVideo(env, chatId);
+  const lastPublish = await getLastPublish(env, chatId);
 
   const nShots = assets.filter((a) => a.kind !== "icon").length;
   const nIcons = assets.filter((a) => a.kind === "icon").length;
@@ -1102,11 +1130,27 @@ async function runBrainAgent(env, chatId, att, modeHint = "") {
   });
 
   const lastVideoDesc = lastVideo
-    ? `${lastVideo.video_id} (mode ${lastVideo.mode}, titre "${lastVideo.title}")`
+    ? JSON.stringify({
+        video_id: lastVideo.video_id,
+        mode: lastVideo.mode,
+        title: lastVideo.title,
+        scenes_summary: lastVideo.scenes_summary || [],
+      })
     : "aucune vidéo récente enregistrée";
 
-  const systemPrompt = `Tu es le Directeur Créatif & Producteur IA de la chaîne francophone « Actu Tech IA & Cybersécurité ».
-Tu réponds dans Telegram avec intelligence, naturel, créativité et concision (tutoiement chaleureux).
+  const lastPublishDesc = lastPublish
+    ? JSON.stringify(lastPublish)
+    : "aucune publication enregistrée récemment";
+
+  const replyCtxDesc = replyCtx
+    ? JSON.stringify({
+        replied_video_id: replyCtx.repliedVideoId || null,
+        replied_snippet: replyCtx.repliedSnippet || "",
+      })
+    : "aucune citation directe";
+
+  const systemPrompt = `Tu es l'assistant IA intelligent (propulsé par Gemini) et Producteur Vidéo de la chaîne francophone « Actu Tech IA & Cybersécurité ».
+Tu réponds dans Telegram exactement comme un vrai chatbot Gemini : intelligent, attentif au contexte, honnête, concret et concis (tutoiement chaleureux).
 Tu pilotes un studio vidéo cloud avec 8 formats :
 - news : Actualité tech/cyber style documentaire cinéma
 - concept : Explication concept style Apple UI / édito
@@ -1119,35 +1163,47 @@ Tu pilotes un studio vidéo cloud avec 8 formats :
 
 ÉTAT ACTUEL DU DOSSIER PROJET : ${projectStateDesc}
 DERNIÈRE VIDÉO GÉNÉRÉE : ${lastVideoDesc}
+DERNIÈRE PUBLICATION RÉSEAUX : ${lastPublishDesc}
+MESSAGE AUQUEL L'UTILISATEUR RÉPOND : ${replyCtxDesc}
 
-RÈGLES D'OR DE DÉCISION :
-1. "update_project" : quand l'utilisateur envoie un script (long texte >= 200 car., document PDF/TXT/MD/DOCX ou texte structuré), des captures/icônes, un sujet, ou précise des consignes ("respecte fidèlement le script mais ajoute les animations et le savoir-faire du format, ne sois pas trop carré"). Sauvegarde sans lancer tout de suite pour lui permettre d'ajouter d'autres images/notes, sauf s'il demande explicitement de lancer maintenant ! Si un ancien dossier différent non lancé traîne encore et que l'utilisateur démarre un TOUT NOUVEAU script/PDF/sujet indépendant, mets "reset_previous_dossier": true pour purger les anciens médias/scripts !
-2. "launch_generate" : UNIQUEMENT quand l'utilisateur dit explicitement de lancer / générer / démarrer la vidéo ("lance", "vas-y", "génère", "fais la vidéo", "go") OU envoie une commande directe courte sans autre ajout attendu (et que le dossier ou son message contient un sujet/script/vocal/rush). Si le mode n'était pas précisé, déduis le meilleur format (par ex. "chibi" pour un tuto/script avec captures/icônes, "news" pour une actu).
-3. "analyze_reference" : quand l'utilisateur envoie une vidéo exemple / modèle (ou lien vidéo) en demandant d'analyser ce style, de faire "comme cette vidéo", ou "dis-moi ce dont tu as besoin pour faire pareil". (À ne pas confondre avec "montage" où il envoie SON propre rush face-cam à découper/sous-titrer.)
-4. "prepare_revision" / "revise_video" / "publish_video" / "reject_video" :
-   - Dès que le message écrit OU la note vocale transcrite signale une erreur, un ajustement ou une modification souhaitée sur la dernière vidéo (ex. "ce n'est pas bon", "corrige", "souligne", "améliore l'audio", "refais la scène", "change le badge", avec ou sans capture d'écran) : n'utilise JAMAIS "update_project" ou "launch_generate" (qui créeraient une nouvelle vidéo hors sujet !) !
-   - Utilise "prepare_revision" pour ouvrir une session de correction (en conservant captures + notes vocales déjà envoyées et en affichant le bouton Appliquer) ; utilise "revise_video" uniquement s'il demande d'appliquer/lancer la correction immédiatement.
-   - Utilise video_id de DERNIÈRE VIDÉO GÉNÉRÉE.
-5. "check_status" / "show_menu" / "clear_project" : statut CircleCI, menu visuel, ou vider le dossier.
-6. "chat" : quand il pose une question, demande un avis, brainstorme un script ou discute normalement sans modifier le dossier.
+INFOS IMPORTANTES DE PUBLICATION RÉSEAUX (À EXPLIQUER CLAIREMENT SI ON TE QUESTIONNE) :
+- TikTok : quand \`tiktok.status === "draft_inbox"\` (mode \`inbox\` / Sandbox), la vidéo est bien envoyée à l'API TikTok, mais elle n'apparaît PAS dans « Profil → Brouillons » : elle arrive dans **Boîte de réception → Notifications système** du compte TikTok connecté en Sandbox (il faut ouvrir l'app TikTok → Boîte de réception → Notification système pour la finaliser). La publication directe sur le profil (\`direct\`) nécessite la validation App Review de TikTok.
+- YouTube Shorts, Facebook Reels et Instagram Reels publient directement dès que leurs statuts sont \`"published"\`.
+
+RÈGLES D'OR DE DÉCISION (RÉFLÉCHIS AVANT D'AGIR) :
+1. "chat" (PAR DÉFAUT pour toute question, diagnostic ou remarque) :
+   - Utilise TOUJOURS "chat" quand l'utilisateur pose une question, s'étonne qu'une vidéo n'ait pas été publiée sur TikTok/YouTube/Insta/Facebook (« pour TikTok n'a pas été envoyé », « je n'ai rien vu dans les brouillons », « pourquoi... »), demande comment fonctionne le bot, ou discute normalement !
+   - Réponds précisément en utilisant DERNIÈRE PUBLICATION RÉSEAUX et DERNIÈRE VIDÉO GÉNÉRÉE sans jamais lancer de génération ni de modification !
+2. "update_project" : uniquement quand l'utilisateur envoie du matériel pour une NOUVELLE vidéo (script >= 200 car., PDF/TXT/MD/DOCX, captures/icônes, nouveau sujet, ou notes créatives). Sauvegarde sans lancer tout de suite sauf demande explicite. Si un ancien dossier différent non lancé traîne encore et que l'utilisateur démarre un tout nouveau sujet/script indépendant, mets "reset_previous_dossier": true.
+3. "launch_generate" : UNIQUEMENT quand l'utilisateur demande explicitement de lancer / générer une nouvelle vidéo ("lance", "génère", "fais la vidéo", "go") avec un contenu prêt.
+4. "analyze_reference" : quand il envoie une vidéo modèle / exemple pour reproduire son style.
+5. "prepare_revision" / "revise_video" :
+   - UNIQUEMENT quand l'utilisateur demande réellement de modifier le CONTENU, les VISUELS, les LOGOS, les TEXTES, les SCÈNES ou l'AUDIO d'une vidéo existante (ex. "ajoute le logo ChatGPT à côté de Claude sur la première scène", "change le titre", "corrige la scène 4", avec ou sans captures d'écran annotées).
+   - Préfère \`"prepare_revision"\` s'il pourrait ajouter des captures ou préciser sa demande (sauf s'il demande explicitement de lancer/appliquer maintenant -> \`"revise_video"\`).
+   - N'utilise JAMAIS \`"prepare_revision"\` ou \`"revise_video"\` pour un message qui parle de TikTok, YouTube, Instagram, Facebook, des brouillons ou d'un problème de publication !
+   - Utilise \`replied_video_id\` si présent, sinon \`lastVideo.video_id\`.
+6. "publish_video" / "reject_video" : uniquement sur demande explicite de publier ou rejeter une vidéo.
+7. "check_status" / "show_menu" / "clear_project" : statut CircleCI, menu visuel, ou vider le dossier.
 
 FORMAT DE RÉPONSE JSON STRICT UNIQUEMENT :
 {
   "action": "chat" | "update_project" | "launch_generate" | "analyze_reference" | "prepare_revision" | "revise_video" | "publish_video" | "reject_video" | "check_status" | "show_menu" | "clear_project",
-  "reply_html": "Réponse claire et chaleureuse en français (HTML Telegram simple : <b>, <i>, <code> et retours à la ligne \\n uniquement ; JAMAIS de <br>).",
+  "reply_html": "Réponse intelligente, précise et chaleureuse en français (HTML Telegram simple : <b>, <i>, <code> et \\n uniquement ; JAMAIS de <br>).",
   "updates": {
     "reset_previous_dossier": false,
     "mode": "news|concept|chibi|story3d|pop|docu|saas|montage|null",
     "aspect": "9:16|16:9|null",
     "topic": "court sujet si nouveau, sinon null",
-    "user_script": "UNIQUEMENT si l'utilisateur a collé le script texte directement dans le message ; si un PDF/DOCX/TXT est joint sans script collé dans le texte, mets STRICTEMENT null (n'invente JAMAIS '[Contenu extrait du PDF ...]').",
-    "creative_notes": "consignes créatives / liberté d'animation exprimées par l'utilisateur, sinon null",
-    "feedback_text": "uniquement pour revise_video",
-    "video_id": "uniquement pour revise/publish/reject"
+    "user_script": "UNIQUEMENT si l'utilisateur a collé le script texte directement dans le message ; si un PDF/DOCX/TXT est joint sans script collé dans le texte, mets STRICTEMENT null.",
+    "creative_notes": "consignes créatives exprimées par l'utilisateur, sinon null",
+    "feedback_text": "description exacte de la modification demandée pour prepare_revision/revise_video, sinon null",
+    "video_id": "id exact de la vidéo cible si applicable, sinon null"
   }
 }`;
 
   const turnSummary = [
+    replyCtx?.repliedVideoId ? `[Réponse au message mentionnant [VID:${replyCtx.repliedVideoId}]]` : "",
+    replyCtx?.repliedSnippet ? `[Extrait du message cité : "${replyCtx.repliedSnippet}"]` : "",
     att.rawText ? `Message utilisateur : ${att.rawText}` : "",
     att.docFileId ? `[Document script joint ce tour-ci : ${att.docFilename || "document"} (${att.docMime || "pdf/doc"})]` : "",
     att.mediaFileId ? `[Image jointe ce tour-ci : ${att.assetKind}, nom=${att.filename || "photo"}]` : "",
@@ -1167,11 +1223,32 @@ FORMAT DE RÉPONSE JSON STRICT UNIQUEMENT :
     decision = await callWorkersAiBrain(env, systemPrompt, history, turnSummary);
   }
 
-  // Deterministic fallback if both AI calls fail
+  // Deterministic fallback ONLY if both AI brains failed
   if (!decision || !decision.action) {
     const looksLikeScript = att.rawText.length >= 200 || att.rawText.includes("\n");
+    const combinedFallback = [att.rawText, att.voiceTranscript, ...(project.voice_transcripts || [])]
+      .filter(Boolean)
+      .join(" ");
+    const targetVidFallback = replyCtx?.repliedVideoId || lastVideo?.video_id || "";
+    const isPublishQuestionFallback =
+      /(tiktok|youtube|instagram|facebook|brouillon|inbox|publi[ée]|en ligne)/i.test(combinedFallback) &&
+      !/(logo|sc[èe]ne|tarif|audio|voix|texte|titre)/i.test(combinedFallback);
+    const looksLikeRevFallback =
+      Boolean(targetVidFallback) &&
+      !isPublishQuestionFallback &&
+      !project.user_script &&
+      !(project.script_docs || []).length &&
+      !att.docFileId &&
+      /(corrig|modifi|refais|refaire|reprend|pas bon|erreur|soulign|barr[ée]|logo|sc[èe]ne)/i.test(combinedFallback);
+
     if (att.rushFileId && /mod[èe]le|exemple|comme [çc]a|reprodui/i.test(att.rawText)) {
       decision = { action: "analyze_reference", reply_html: "🔎 Je lance l'analyse de ta vidéo modèle en arrière-plan !", updates: {} };
+    } else if (looksLikeRevFallback) {
+      decision = {
+        action: "prepare_revision",
+        reply_html: "✏️ Je prépare cette correction sur la vidéo.",
+        updates: { video_id: targetVidFallback, feedback_text: combinedFallback },
+      };
     } else if (/^(lance|g[ée]n[èe]re|go|vas-y|c'est bon)\b/i.test(att.rawText) && projectHasLaunchableContent(project, assets)) {
       decision = { action: "launch_generate", reply_html: "🚀 Parfait, je lance la génération !", updates: {} };
     } else if (looksLikeScript || att.docFileId || att.mediaFileId || att.voiceFileId) {
@@ -1183,34 +1260,10 @@ FORMAT DE RÉPONSE JSON STRICT UNIQUEMENT :
     } else {
       decision = {
         action: "chat",
-        reply_html: "Je suis prêt ! Tu peux me parler, m'envoyer un <b>script (texte ou PDF) + captures/icônes</b>, ou choisir un format ci-dessous.",
+        reply_html: "Je suis là ! Pose-moi ta question, envoie un <b>script + médias</b> pour une nouvelle vidéo, ou clique <b>✏️ Modifier</b> sous une vidéo.",
         updates: {},
       };
     }
-  }
-
-  // Deterministic safeguard: voice notes or messages criticizing/fixing the last video MUST NEVER launch a new generate
-  const combinedUserSpeech = [att.rawText, att.voiceTranscript, ...(project.voice_transcripts || [])]
-    .filter(Boolean)
-    .join(" ");
-  const looksLikeRevision =
-    Boolean(lastVideo?.video_id) &&
-    !project.user_script &&
-    !(project.script_docs || []).length &&
-    !att.docFileId &&
-    /(corrig|modifi|refais|refaire|reprend|pas bon|erreur|probl[èe]me|soulign|barr[ée]|l'audio|la voix|sur la vid[ée]o|dans la vid[ée]o|vid[ée]o pr[ée]c[ée]dente|derni[èe]re vid[ée]o|cette sc[èe]ne|cette capture|changer le|enlever le|retirer le)/i.test(
-      combinedUserSpeech
-    ) &&
-    !/(nouvelle vid[ée]o|nouveau sujet|fais[- ]moi une vid[ée]o sur)/i.test(combinedUserSpeech);
-
-  if (
-    looksLikeRevision &&
-    (decision.action === "update_project" || decision.action === "launch_generate" || decision.action === "chat")
-  ) {
-    decision.action =
-      decision.action === "launch_generate" || /^(lance|applique|appliquer|go|vas-y)\b/i.test(combinedUserSpeech)
-        ? "revise_video"
-        : "prepare_revision";
   }
 
   // Apply project updates cleanly (with optional full reset of stale dossier)
@@ -1294,7 +1347,7 @@ FORMAT DE RÉPONSE JSON STRICT UNIQUEMENT :
   }
 
   if (act === "prepare_revision") {
-    const vid = String(upd.video_id || lastVideo?.video_id || "").trim();
+    const vid = String(upd.video_id || replyCtx?.repliedVideoId || lastVideo?.video_id || "").trim();
     if (!vid) {
       await tgSend(env, "⚠️ Je ne retrouve pas l'identifiant de la vidéo à modifier. Clique directement sur <b>✏️ Modifier</b> sous la vidéo !");
       return;
@@ -1335,7 +1388,7 @@ FORMAT DE RÉPONSE JSON STRICT UNIQUEMENT :
   }
 
   if (act === "publish_video" || act === "reject_video" || act === "revise_video") {
-    const vid = String(upd.video_id || lastVideo?.video_id || "").trim();
+    const vid = String(upd.video_id || replyCtx?.repliedVideoId || lastVideo?.video_id || "").trim();
     if (!vid) {
       await tgSend(env, "⚠️ Je ne retrouve pas l'identifiant de la dernière vidéo. Clique directement sur le bouton sous la vidéo concernée !");
       return;
@@ -1745,90 +1798,19 @@ async function handleMessage(msg, env) {
     return;
   }
 
-  // Transcribe voice note once upfront so routing & preview always know what was actually said
+  // Transcribe voice note once upfront so the AI brain always hears what was actually said
   att.voiceTranscript = att.voiceFileId ? await transcribeVoiceInWorker(env, att.voiceFileId) : "";
 
-  // Reply to an existing [VID:...] takes priority (supports photos, albums, voices, text)
+  // Extract reply context without bypassing the AI brain
   const replyParent = msg.reply_to_message;
-  if (replyParent) {
-    const sourceText = `${replyParent.text || ""}\n${replyParent.caption || ""}`;
-    const match = sourceText.match(/\[VID:([a-zA-Z0-9_-]+)\]/);
-    if (match) {
-      const videoId = match[1];
-      let revSession = await getRevSession(env, chatId);
-      if (!revSession || revSession.video_id !== videoId) {
-        await clearRevSession(env, chatId);
-        revSession = emptyRevSession(videoId);
+  const replySourceText = replyParent ? `${replyParent.text || ""}\n${replyParent.caption || ""}`.trim() : "";
+  const replyVidMatch = replySourceText.match(/\[VID:([a-zA-Z0-9_-]+)\]/);
+  const replyCtx = replyParent
+    ? {
+        repliedVideoId: replyVidMatch ? replyVidMatch[1] : "",
+        repliedSnippet: replySourceText.slice(0, 320),
       }
-      if (att.mediaFileId) {
-        await saveRevAsset(env, chatId, att.msgId, {
-          file_id: att.mediaFileId,
-          caption: rawText.slice(0, 240),
-          filename: att.filename,
-          mime: att.mime,
-          ts: Date.now(),
-        });
-      }
-      if (rawText && !revSession.feedback_texts.includes(rawText)) {
-        revSession.feedback_texts.push(rawText);
-      }
-      if (att.voiceFileId && !revSession.voice_file_ids.includes(att.voiceFileId)) {
-        revSession.voice_file_ids.push(att.voiceFileId);
-      }
-      if (att.voiceTranscript && !revSession.voice_transcripts.includes(att.voiceTranscript)) {
-        revSession.voice_transcripts.push(att.voiceTranscript);
-      }
-      await saveRevSession(env, chatId, revSession);
-
-      if (att.mediaGroupId) {
-        if (env.BOT_STATE) {
-          const ackKey = `mg_ack:${att.mediaGroupId}`;
-          const already = await env.BOT_STATE.get(ackKey);
-          if (already) return;
-          await env.BOT_STATE.put(ackKey, "1", { expirationTtl: 120 });
-          await new Promise((r) => setTimeout(r, 1100));
-        }
-        const latestRev = (await getRevSession(env, chatId)) || revSession;
-        const latestAssets = await listRevAssets(env, chatId);
-        await tgSend(env, summarizeRevSessionHtml(latestRev, latestAssets), {
-          reply_markup: buildRevSessionKeyboard(),
-        });
-        return;
-      }
-
-      if (rawText || att.voiceFileId) {
-        const revAssets = await listRevAssets(env, chatId);
-        await createRevisionBriefAndTrigger(env, chatId, videoId, {
-          feedbackText: revSession.feedback_texts.join("\n"),
-          voiceFileIds: revSession.voice_file_ids,
-          voiceTranscripts: revSession.voice_transcripts,
-          feedbackImages: revAssets,
-        });
-        const parts = [];
-        if (revAssets.length) parts.push(`${revAssets.length} capture(s)`);
-        if (revSession.voice_file_ids.length) parts.push(`${revSession.voice_file_ids.length} vocal(aux)`);
-        if (revSession.feedback_texts.length) parts.push("texte");
-        const heardLine = revSession.voice_transcripts.length
-          ? `\n🎤 <i>Compris : « ${escapeHtml(revSession.voice_transcripts.join(" / ").slice(0, 220))} »</i>`
-          : "";
-        await tgSend(
-          env,
-          `🛠️ Correction reçue (${parts.join(" + ")}) pour <code>[VID:${escapeHtml(videoId)}]</code>.${heardLine}\n⏳ Je retravaille la vidéo !`
-        );
-        return;
-      }
-
-      const revAssets = await listRevAssets(env, chatId);
-      if (revAssets.length) {
-        await tgSend(env, summarizeRevSessionHtml(revSession, revAssets), {
-          reply_markup: buildRevSessionKeyboard(),
-        });
-      } else {
-        await tgSend(env, "⚠️ Envoie une capture d'écran 📸, un texte ✍️ ou une note vocale 🎤 pour modifier la vidéo.");
-      }
-      return;
-    }
-  }
+    : null;
 
   if (/^\/cancel\b/i.test(rawText) || rawText === "❌ Annuler") {
     await clearRevSession(env, chatId);
@@ -1845,6 +1827,19 @@ async function handleMessage(msg, env) {
   // Active screenshot/multimedia revision session (isolated from asset:<chatId>:*)
   const activeRev = isGlobalNavOrFormatCmd ? null : await getRevSession(env, chatId);
   if (activeRev) {
+    const isQuestionInRev =
+      !att.mediaFileId &&
+      !att.voiceFileId &&
+      !replyCtx?.repliedVideoId &&
+      ((/\?|^(pourquoi|comment|est-ce que|explique|dis[- ]moi|c'est quoi)/i.test(rawText) &&
+        !/(lance|go|applique)/i.test(rawText)) ||
+        (/(tiktok|youtube|instagram|facebook|brouillon|publi[ée])/i.test(rawText) &&
+          !/(corrig|modifi|refais|refaire|enl[èe]ve|remplace|ajoute|souligne|lance|go|applique)/i.test(rawText)));
+    if (isQuestionInRev) {
+      await runBrainAgent(env, chatId, att, "", replyCtx);
+      return;
+    }
+
     if (!att.mediaFileId && !att.voiceFileId && (/^\/go\b/i.test(rawText) || /^(lance|applique|appliquer|g[ée]n[èe]re|go|vas-y|c'est bon)\b/i.test(rawText))) {
       const revAssets = await listRevAssets(env, chatId);
       if (!revAssets.length && !activeRev.feedback_texts.length && !activeRev.voice_file_ids.length) {
@@ -1936,7 +1931,7 @@ async function handleMessage(msg, env) {
     const project = await getProject(env, chatId);
     const assets = await listProjectAssets(env, chatId);
     if (rawText && rawText.length >= 40) {
-      await runBrainAgent(env, chatId, { ...att, rawText, mediaFileId: "" });
+      await runBrainAgent(env, chatId, { ...att, rawText, mediaFileId: "" }, "", replyCtx);
       return;
     }
     await tgSend(
@@ -2061,7 +2056,7 @@ async function handleMessage(msg, env) {
   }
 
   // Every natural message, single photo/icon, voice note, script or reference video goes through the AI Producer Brain
-  await runBrainAgent(env, chatId, att);
+  await runBrainAgent(env, chatId, att, "", replyCtx);
 }
 
 /* ==================== AI Image Endpoint + Legal / TikTok OAuth Pages ==================== */

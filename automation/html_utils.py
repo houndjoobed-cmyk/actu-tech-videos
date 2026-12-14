@@ -266,21 +266,76 @@ def _pick_icon_slug(explicit_icon: str, title: str, subtitle: str) -> str:
     return "check"
 
 
-def _guess_brand_slug(storyboard: VideoStoryboard, scene: SceneSpec) -> str:
-    video_hay = f"{storyboard.topic} " + " ".join(f"{s.display} {s.kicker}" for s in storyboard.scenes)
-    video_hay_low = video_hay.lower()
+_BRAND_CANONICAL_ALIASES: dict[str, str] = {
+    "chatgpt": "openai",
+    "claude": "anthropic",
+}
+
+
+def _canonical_brand_slug(raw: str) -> str:
+    clean = str(raw or "").strip().lower().lstrip("@")
+    return _BRAND_CANONICAL_ALIASES.get(clean, clean)
+
+
+def _guess_brand_slugs(
+    storyboard: VideoStoryboard,
+    scene: SceneSpec,
+    max_logos: int = 3,
+) -> list[str]:
+    """Resolve up to max_logos ordered brand slugs mentioned explicitly or naturally in the scene/topic."""
+    video_hay_low = (
+        f"{storyboard.topic} " + " ".join(f"{s.display} {s.tts} {s.kicker}" for s in storyboard.scenes)
+    ).lower()
+
+    explicit_list = scene.data.get("brand_logos") or scene.data.get("logos")
+    out: list[str] = []
+    seen: set[str] = set()
+    if isinstance(explicit_list, list):
+        for raw in explicit_list:
+            cand = str(raw or "").strip().lower()
+            canon = _canonical_brand_slug(cand)
+            if canon and canon not in seen:
+                seen.add(canon)
+                out.append(canon)
+        if out:
+            return out[:max_logos]
+
     explicit = str(scene.data.get("brand_logo") or "").strip().lower()
     if explicit and re.search(rf"\b{re.escape(explicit)}\b", video_hay_low):
-        return explicit
-    hay = f"{storyboard.topic} {scene.display} {scene.kicker}".lower()
-    for candidate in (
+        return [_canonical_brand_slug(explicit)]
+
+    candidates = (
         "github", "claude", "anthropic", "openai", "chatgpt", "google", "gemini",
         "docker", "python", "cloudflare", "vercel", "nvidia", "microsoft", "apple",
-        "kubernetes", "rust", "react", "linux",
-    ):
-        if re.search(rf"\b{re.escape(candidate)}\b", hay):
-            return candidate
-    return ""
+        "kubernetes", "rust", "react", "linux", "mistral", "cursor", "stripe",
+        "supabase", "huggingface",
+    )
+    scene_hay = f"{scene.display} {scene.tts} {scene.kicker}".lower()
+    hits: list[tuple[int, str]] = []
+    for cand in candidates:
+        m = re.search(rf"\b{re.escape(cand)}\b", scene_hay)
+        if m:
+            hits.append((m.start(), _canonical_brand_slug(cand)))
+    if not hits:
+        topic_hay = (storyboard.topic or "").lower()
+        for cand in candidates:
+            m = re.search(rf"\b{re.escape(cand)}\b", topic_hay)
+            if m:
+                hits.append((m.start(), _canonical_brand_slug(cand)))
+
+    hits.sort(key=lambda pair: pair[0])
+    for _, canon in hits:
+        if canon not in seen:
+            seen.add(canon)
+            out.append(canon)
+            if len(out) >= max_logos:
+                break
+    return out
+
+
+def _guess_brand_slug(storyboard: VideoStoryboard, scene: SceneSpec) -> str:
+    slugs = _guess_brand_slugs(storyboard, scene, max_logos=1)
+    return slugs[0] if slugs else ""
 
 
 def _snap_to_word(
