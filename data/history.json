@@ -683,6 +683,40 @@
         "warnings": [],
         "mean_volume_db": -17.3
       }
+    },
+    {
+      "video_id": "20261214-suite-adobe-chi",
+      "mode": "chibi",
+      "topic": "Remplacer la suite Adobe gratuitement",
+      "title": "Remplace toute la suite Adobe gratuitement en 2026 ! #Shorts",
+      "version": 1,
+      "status": "pending_approval",
+      "created_at": "2026-12-14T11:54:28.833877+00:00",
+      "updated_at": "2026-12-14T12:02:42.546156+00:00",
+      "stats": {
+        "duration_sec": 32.8,
+        "size_mb": 4.52,
+        "frames": 983,
+        "elapsed_sec": 54.2,
+        "tts_engine": "edge-tts (fr-FR-RemyMultilingualNeural)",
+        "render_engine": "html-gsap-chibi",
+        "qa_sheet_path": "/home/circleci/project/output/qa_sheet.jpg"
+      },
+      "qa": {
+        "passed": false,
+        "score": 4,
+        "auto_retried": true,
+        "auto_fixed": [],
+        "blocking": [
+          "Point 4 (marques hors-sujet en s03) : la scène s03 (cards4) affiche les logos et mentions « Claude » et « ChatGPT » en bas du schéma ainsi qu'une jauge « contexte saturé ! » alors que la vidéo parle uniquement de remplacer Adobe par Photopea, Inkscape, DaVinci et Blender (et n'affiche que 3 éléments au lieu de 4, Blender manquant).",
+          "Point 8 (deux scènes consécutives visuellement identiques en s06 et s07) : s06 (big_stat) et s07 (callout) rendent la même carte tableau générique (« docs • comparatif réel », « Méthode classique 80 000 | 92 % saturé », « Avec l'outil 8 000 | -90 % ✓ ») au lieu d'un grand chiffre « 0 € » pour s06 et d'un récapitulatif du studio complet pour s07.",
+          "Point 4 / visuels hors-sujet par défaut (s01, s02) : s01 (hook) et s02 (limitation) affichent un gabarit générique de compression PDF par IA (« document-brut.pdf », « POIDS TRAITÉ PAR L'IA 84,000 -> 8 200 », « %PDF-1.7 », « Filtre local ») sans lien avec la suite Adobe."
+        ],
+        "warnings": [
+          "s04 et s05 conservent toutes deux la barre de progression sur « l'outil » et l'URL générique « github.com/outil-open-source », et le badge « PSD & SVG » de s04 accompagne une capture 3D type Blender."
+        ],
+        "mean_volume_db": -17.3
+      }
     }
   ]
 }
