@@ -1120,6 +1120,19 @@ async function callWorkersAiBrain(env, systemPrompt, history, userTurn) {
   return null;
 }
 
+function hasExplicitPublishIntent(text) {
+  const t = String(text || "").trim();
+  if (!t) return false;
+  const publishVerb = /\b(publi\w*|republi\w*|envo[iy]\w*|renvo[iy]\w*|post\w*|partag\w*|diffus\w*|relanc\w*|r[ée]essai\w*|retent\w*|mets-la|balance)\b/i;
+  return publishVerb.test(t);
+}
+
+function hasExplicitRejectIntent(text) {
+  const t = String(text || "").trim();
+  if (!t) return false;
+  return /\b(rejet\w*|supprim\w*|effac\w*|jette\w*|poubelle|annul\w*)\b/i.test(t);
+}
+
 async function runBrainAgent(env, chatId, att, modeHint = "", replyCtx = null) {
   await tgApi(env, "sendChatAction", { chat_id: chatId, action: "typing" }).catch(() => {});
 
@@ -1190,13 +1203,17 @@ DERNIÈRE PUBLICATION RÉSEAUX : ${lastPublishDesc}
 MESSAGE AUQUEL L'UTILISATEUR RÉPOND : ${replyCtxDesc}
 
 INFOS IMPORTANTES DE PUBLICATION RÉSEAUX (À EXPLIQUER CLAIREMENT SI ON TE QUESTIONNE) :
-- TikTok : quand \`tiktok.status === "draft_inbox"\` (mode \`inbox\` / Sandbox), la vidéo est bien envoyée à l'API TikTok, mais elle n'apparaît PAS dans « Profil → Brouillons » : elle arrive dans **Boîte de réception → Notifications système** du compte TikTok connecté en Sandbox (il faut ouvrir l'app TikTok → Boîte de réception → Notification système pour la finaliser). La publication directe sur le profil (\`direct\`) nécessite la validation App Review de TikTok.
+- TikTok : appuie-toi UNIQUEMENT sur \`DERNIÈRE PUBLICATION RÉSEAUX\` ci-dessus (jamais sur d'anciens messages !) :
+  * \`tiktok.status === "processing_tiktok"\` (\`PROCESSING_UPLOAD\`) : TikTok a bien reçu 100 % du MP4, mais le fichier est encore en file de traitement sur les serveurs Sandbox TikTok (15–60+ min possibles ; aucune notification n'apparaît tant que le traitement n'est pas terminé ; max 5 brouillons Inbox en attente dans l'app).
+  * \`tiktok.status === "draft_inbox"\` (\`SEND_TO_USER_INBOX\`) : TikTok a terminé le traitement et envoyé une notification système dans **Boîte de réception → Notifications système** du compte Sandbox connecté (\`Actu tech IA/Cybersécurité\`), PAS dans « Profil → Brouillons ».
+  * \`tiktok.status === "published"\` : publié directement sur le profil TikTok (en Privé 🔒 si mode \`SELF_ONLY\` Sandbox).
+  * N'invente JAMAIS « l'API est bloquée » ou « les secrets ne sont pas configurés » quand le dernier statut TikTok est \`processing_tiktok\`, \`draft_inbox\` ou \`published\` !
 - YouTube Shorts, Facebook Reels et Instagram Reels publient directement dès que leurs statuts sont \`"published"\`.
 
 RÈGLES D'OR DE DÉCISION (RÉFLÉCHIS AVANT D'AGIR) :
 1. "chat" (PAR DÉFAUT pour toute question, diagnostic ou remarque) :
-   - Utilise TOUJOURS "chat" quand l'utilisateur pose une question, s'étonne qu'une vidéo n'ait pas été publiée sur TikTok/YouTube/Insta/Facebook (« pour TikTok n'a pas été envoyé », « je n'ai rien vu dans les brouillons », « pourquoi... »), demande comment fonctionne le bot, ou discute normalement !
-   - Réponds précisément en utilisant DERNIÈRE PUBLICATION RÉSEAUX et DERNIÈRE VIDÉO GÉNÉRÉE sans jamais lancer de génération ni de modification !
+   - Utilise TOUJOURS "chat" quand l'utilisateur pose une question ou signale un constat (« Je n'ai rien reçu », « rien vu », « pas reçu », « pourquoi... », « pour TikTok n'a pas été envoyé », « je n'ai rien vu dans les brouillons »), demande comment fonctionne le bot, ou discute normalement !
+   - Réponds précisément en utilisant \`DERNIÈRE PUBLICATION RÉSEAUX\` et \`DERNIÈRE VIDÉO GÉNÉRÉE\` sans JAMAIS lancer de publication, de génération ou de modification !
 2. "update_project" : uniquement quand l'utilisateur envoie du matériel pour une NOUVELLE vidéo (script >= 200 car., PDF/TXT/MD/DOCX, captures/icônes, nouveau sujet, ou notes créatives). Sauvegarde sans lancer tout de suite sauf demande explicite. Si un ancien dossier différent non lancé traîne encore et que l'utilisateur démarre un tout nouveau sujet/script indépendant, mets "reset_previous_dossier": true.
 3. "launch_generate" : UNIQUEMENT quand l'utilisateur demande explicitement de lancer / générer une nouvelle vidéo ("lance", "génère", "fais la vidéo", "go") avec un contenu prêt.
 4. "analyze_reference" : quand il envoie une vidéo modèle / exemple pour reproduire son style.
@@ -1205,7 +1222,7 @@ RÈGLES D'OR DE DÉCISION (RÉFLÉCHIS AVANT D'AGIR) :
    - Préfère \`"prepare_revision"\` s'il pourrait ajouter des captures ou préciser sa demande (sauf s'il demande explicitement de lancer/appliquer maintenant -> \`"revise_video"\`).
    - N'utilise JAMAIS \`"prepare_revision"\` ou \`"revise_video"\` pour un message qui parle de TikTok, YouTube, Instagram, Facebook, des brouillons ou d'un problème de publication !
    - Utilise \`replied_video_id\` si présent, sinon \`lastVideo.video_id\`.
-6. "publish_video" / "reject_video" : uniquement sur demande explicite de publier ou rejeter une vidéo. Si l'utilisateur demande d'envoyer UNIQUEMENT sur un ou quelques réseaux (ex: "renvoie uniquement sur TikTok", "envoie sur TikTok seulement"), renseigne \`updates.platforms\` (ex: \`"tiktok"\` ou \`"tiktok,instagram"\`) pour ne pas republier en double sur les autres réseaux déjà publiés !
+6. "publish_video" / "reject_video" : UNIQUEMENT sur ordre explicite de publier/renvoyer ou rejeter une vidéo (« publie », « renvoie », « poste », « envoie sur TikTok »). Ne choisis JAMAIS \`"publish_video"\` si l'utilisateur dit simplement « Je n'ai rien reçu » ou demande pourquoi ! Si l'utilisateur demande d'envoyer UNIQUEMENT sur un ou quelques réseaux (ex: "renvoie uniquement sur TikTok", "envoie sur TikTok seulement"), renseigne \`updates.platforms\` (ex: \`"tiktok"\` ou \`"tiktok,instagram"\`) pour ne pas republier en double sur les autres réseaux déjà publiés !
 7. "check_status" / "show_menu" / "clear_project" : statut CircleCI, menu visuel, ou vider le dossier.
 
 FORMAT DE RÉPONSE JSON STRICT UNIQUEMENT :
@@ -1349,7 +1366,14 @@ FORMAT DE RÉPONSE JSON STRICT UNIQUEMENT :
 
   await appendChatHistory(env, chatId, "user", turnSummary || att.rawText);
 
-  const act = decision.action;
+  let act = decision.action;
+  const userTurnText = [att.rawText, att.voiceTranscript].filter(Boolean).join(" ").trim();
+  if (act === "publish_video" && !hasExplicitPublishIntent(userTurnText)) {
+    act = "chat";
+  }
+  if (act === "reject_video" && !hasExplicitRejectIntent(userTurnText)) {
+    act = "chat";
+  }
   const reply = String(decision.reply_html || "").trim();
 
   if (act === "clear_project") {

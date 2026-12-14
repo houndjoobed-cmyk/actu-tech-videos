@@ -269,6 +269,43 @@ def _refresh_tiktok_token_if_needed() -> str:
     return access_token
 
 
+def _poll_tiktok_publish_status(
+    token: str,
+    publish_id: str,
+    timeout_sec: int = 60,
+    interval_sec: int = 4,
+) -> dict[str, Any]:
+    """Poll TikTok publish status/fetch until a terminal state or timeout."""
+    deadline = time.monotonic() + max(0, timeout_sec)
+    headers = {
+        "Authorization": f"Bearer {token}",
+        "Content-Type": "application/json; charset=UTF-8",
+    }
+    last_data: dict[str, Any] = {}
+    while True:
+        try:
+            resp = requests.post(
+                "https://open.tiktokapis.com/v2/post/publish/status/fetch/",
+                headers=headers,
+                json={"publish_id": publish_id},
+                timeout=20,
+            )
+            if resp.ok:
+                payload = resp.json()
+                data = payload.get("data") or {}
+                if isinstance(data, dict) and data:
+                    last_data = data
+                    st = str(data.get("status") or "").upper()
+                    if st in ("SEND_TO_USER_INBOX", "PUBLISH_COMPLETE", "FAILED"):
+                        return last_data
+        except Exception:
+            pass
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            return last_data
+        time.sleep(min(interval_sec, max(0.0, remaining)))
+
+
 def publish_tiktok(video_path: pathlib.Path, storyboard: VideoStoryboard) -> dict[str, Any]:
     """Upload video to TikTok via Content Posting API v2 (inbox draft by default, or direct)."""
     token = _refresh_tiktok_token_if_needed()
@@ -289,12 +326,16 @@ def publish_tiktok(video_path: pathlib.Path, storyboard: VideoStoryboard) -> dic
         "Content-Type": "application/json; charset=UTF-8",
     }
 
+    privacy_level = ""
     if mode == "direct":
         endpoint = "https://open.tiktokapis.com/v2/post/publish/video/init/"
+        is_sandbox = os.environ.get("TIKTOK_CLIENT_KEY", "").strip().startswith("sb")
+        default_privacy = "SELF_ONLY" if is_sandbox else "PUBLIC_TO_EVERYONE"
+        privacy_level = (os.environ.get("TIKTOK_PRIVACY_LEVEL", "") or default_privacy).strip()
         payload: dict[str, Any] = {
             "post_info": {
                 "title": _build_full_caption(storyboard)[:2100],
-                "privacy_level": os.environ.get("TIKTOK_PRIVACY_LEVEL", "PUBLIC_TO_EVERYONE"),
+                "privacy_level": privacy_level,
                 "disable_duet": False,
                 "disable_comment": False,
                 "disable_stitch": False,
@@ -347,9 +388,39 @@ def publish_tiktok(video_path: pathlib.Path, storyboard: VideoStoryboard) -> dic
             put_resp.raise_for_status()
             offset += len(chunk)
 
+    poll_timeout = int(os.environ.get("TIKTOK_STATUS_POLL_SECONDS", "60") or "60")
+    status_data = (
+        _poll_tiktok_publish_status(token, publish_id, timeout_sec=poll_timeout, interval_sec=4)
+        if publish_id
+        else {}
+    )
+    tk_status = str(status_data.get("status") or "").upper()
+    if tk_status == "FAILED":
+        fail_reason = str(status_data.get("fail_reason") or "raison inconnue")
+        raise RuntimeError(f"TikTok FAILED ({fail_reason})")
+    if tk_status == "PUBLISH_COMPLETE":
+        return {
+            "status": "published",
+            "id": publish_id,
+            "tiktok_status": tk_status,
+            "mode": mode,
+            "privacy_level": privacy_level if mode == "direct" else "",
+            "post_ids": status_data.get("publicaly_available_post_id") or [],
+        }
+    if tk_status == "SEND_TO_USER_INBOX":
+        return {
+            "status": "draft_inbox",
+            "id": publish_id,
+            "tiktok_status": tk_status,
+            "mode": mode,
+        }
     return {
-        "status": "draft_inbox" if mode != "direct" else "published",
+        "status": "processing_tiktok",
         "id": publish_id,
+        "tiktok_status": tk_status or "PROCESSING_UPLOAD",
+        "uploaded_bytes": int(status_data.get("uploaded_bytes") or file_size),
+        "file_size": file_size,
+        "mode": mode,
     }
 
 
@@ -408,13 +479,27 @@ def format_publish_report_html(storyboard: VideoStoryboard, results: dict[str, d
         st = res.get("status")
         lbl = labels[key]
         if st == "published":
-            url = res.get("url")
-            extra = f' — <a href="{html.escape(url)}">Voir</a>' if url else ""
-            lines.append(f"✅ <b>{lbl}</b> : Publié{extra}")
+            if key == "tiktok" and res.get("privacy_level") == "SELF_ONLY":
+                lines.append(
+                    f"✅ <b>{lbl}</b> : Publié directement sur ton profil en <b>Privé 🔒</b> "
+                    "(onglet cadenas de ton profil TikTok — passe-la en Public en 2 clics)."
+                )
+            else:
+                url = res.get("url")
+                extra = f' — <a href="{html.escape(url)}">Voir</a>' if url else ""
+                lines.append(f"✅ <b>{lbl}</b> : Publié{extra}")
         elif st == "draft_inbox":
             lines.append(
-                f"📥 <b>{lbl}</b> : Envoyé en <b>Boîte de réception → Notifications système</b> du compte TikTok Sandbox "
-                "(pas dans Profil → Brouillons ; ouvre les notifications dans l'app TikTok sur le compte Sandbox)."
+                f"📥 <b>{lbl}</b> : Traitement TikTok confirmé (<code>SEND_TO_USER_INBOX</code>) → ouvre "
+                "<b>Boîte de réception → Notifications système</b> dans l'app TikTok du compte Sandbox "
+                "(pas dans Profil → Brouillons)."
+            )
+        elif st == "processing_tiktok":
+            tk_st = html.escape(str(res.get("tiktok_status") or "PROCESSING_UPLOAD"))
+            lines.append(
+                f"⏳ <b>{lbl}</b> : Vidéo bien reçue à 100 % par TikTok, mais toujours en file de traitement "
+                f"(<code>{tk_st}</code>) côté TikTok Sandbox — la notification <b>Boîte de réception → Notifications système</b> "
+                "n'apparaîtra qu'une fois le traitement TikTok terminé (parfois 15–60 min en Sandbox ; max 5 brouillons en attente)."
             )
         elif st == "skipped":
             lines.append(f"⏭️ <b>{lbl}</b> : Ignoré ({html.escape(str(res.get('reason', '')))})")
