@@ -65,12 +65,25 @@ def analyze_rush_with_gemini(
         "sources": [],
     }
 
+    ctx_in = dict(context_assets or {})
+    user_script_note = str(ctx_in.get("user_script") or "").strip()
+    creative_note = str(ctx_in.get("creative_notes") or "").strip()
+    extra_notes = "\n".join(
+        part
+        for part in (
+            instructions.strip(),
+            f"Script référence utilisateur :\n{user_script_note[:1500]}" if user_script_note else "",
+            f"Notes créatives :\n{creative_note[:500]}" if creative_note else "",
+        )
+        if part
+    )
+
     if has_audio:
         try:
             client = _get_client()
             prompt = f"""Tu es monteur vidéo expert (méthode Studio Montage).
 Durée totale du rush brut : {raw_dur:.2f} secondes.
-Consignes de l'utilisateur : « {instructions or 'Garde la meilleure prise, supprime les silences et hésitations, ajoute sous-titres mot à mot.'} ».
+Consignes de l'utilisateur : « {extra_notes or 'Garde la meilleure prise, supprime les silences et hésitations, ajoute sous-titres mot à mot.'} ».
 
 Écoute cet enregistrement audio et retourne STRICTEMENT un JSON :
 {{

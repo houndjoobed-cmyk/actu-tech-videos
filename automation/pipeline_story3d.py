@@ -80,12 +80,32 @@ def _fallback_3d_plate(idx: int, prompt: str) -> np.ndarray:
 def _prepare_story3d_frames(storyboard: VideoStoryboard, work_dir: pathlib.Path) -> list[np.ndarray]:
     media_dir = work_dir / "media3d"
     media_dir.mkdir(parents=True, exist_ok=True)
-    user_media = str((storyboard.context_assets or {}).get("user_media_path") or "").strip()
+    ctx = storyboard.context_assets or {}
+    screenshots = [
+        str(item.get("path")).strip()
+        for item in (ctx.get("user_screenshots") or [])
+        if isinstance(item, dict) and item.get("path")
+    ]
+    user_media = str(ctx.get("user_media_path") or "").strip()
+    if not screenshots and user_media:
+        screenshots = [user_media]
 
     plates: list[np.ndarray] = []
     for idx, sc in enumerate(storyboard.scenes):
-        if idx == 0 and user_media and pathlib.Path(user_media).is_file():
-            img = Image.open(user_media).convert("RGB")
+        d = sc.data or {}
+        chosen_ss = ""
+        if d.get("screenshot_index") is not None and screenshots:
+            try:
+                si = int(d.get("screenshot_index"))
+                if 1 <= si <= len(screenshots):
+                    chosen_ss = screenshots[si - 1]
+            except (TypeError, ValueError):
+                pass
+        elif idx == 0 and screenshots:
+            chosen_ss = screenshots[0]
+
+        if chosen_ss and pathlib.Path(chosen_ss).is_file():
+            img = Image.open(chosen_ss).convert("RGB")
             img_r = _cover_resize(np.array(img), int(W * 1.16), int(H * 1.16))
             plates.append(img_r)
             continue

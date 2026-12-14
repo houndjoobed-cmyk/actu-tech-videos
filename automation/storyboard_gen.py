@@ -114,14 +114,27 @@ Chaque titre (`title_lines`) contient 1 à 2 lignes max, courtes (<= 16 caractè
      "mascot_label": "IA"
    }
 
-10. `outro` (TOUJOURS en dernière scène — écran rouge de fin de marque)
+10. `outro` (TOUJOURS en dernière scène)
    data: {
      "line1": "ACTU TECH",
      "line2": "IA & CYBERSÉCURITÉ",
      "tagline": "Veille IA, Cyber & Concepts Tech",
      "cta": "S'ABONNER",
+     "cta_keyword": "MOTCLE_SI_COMMENTAIRE",
      "mascot_label": "IA"
    }
+
+11. `window` (fenêtre / carte dédiée pour montrer une CAPTURE D'ÉCRAN réelle `CAPTURE #i` et/ou une ICÔNE `ICÔNE #i`)
+   data: {
+     "window_title": "Nom du logiciel / site",
+     "screenshot_index": 1,
+     "icon_index": 1,
+     "badge_text": "Note courte ✓",
+     "panels": [
+       {"title": "Outil 1", "screenshot_index": 1, "icon_index": 1, "badge_text": "..."}
+     ]
+   }
+Note : si l'utilisateur a fourni des icônes (`ICÔNE #1..M`) ou captures (`CAPTURE #1..N`), tu peux aussi ajouter `user_icon_index` dans les items de `cards4`/`levels` et `icon_index` / `screenshot_index` dans `hook`, `big_stat`, `callout` !
 """
 
 CHIBI_SCENE_CATALOG_GUIDE = """
@@ -718,40 +731,56 @@ def generate_storyboard(
     aspect_ratio: Literal["9:16", "16:9"] = (
         "16:9" if (ctx.get("aspect_ratio") == "16:9" or (mode == "saas" and ctx.get("aspect_ratio") != "9:16")) else "9:16"
     )
-    enforce_outro = mode in ("news", "concept", "pop")
+    enforce_outro = (mode in ("news", "concept", "pop")) and not has_user_script
 
     sources: list[str] = []
     if mode == "news":
-        rss_direct = [] if (selected_topic or has_user_script) else _fetch_rss_headlines(limit=12)
-        if not selected_topic and not has_user_script and len(rss_direct) >= 3:
-            excluded = "\n".join(recent) if recent else "Aucun sujet précédent."
-            rss_lines = [
-                f"{idx}. [{it['source']}] {it['title']} — {it['summary']} ({it['url']})"
-                for idx, it in enumerate(rss_direct, 1)
-            ]
-            sources = [it["url"] for it in rss_direct[:5]]
-            brief = (
-                "ACTUALITÉS RÉELLES DU JOUR (FLUX RSS VÉRIFIÉS) :\n"
-                + "\n".join(rss_lines)
-                + f"\n\nChoisis UNE actualité tech ou cybersécurité majeure parmi ces titres (INTERDIT de choisir un sujet déjà traité :\n{excluded})\n"
-                + "Utilise uniquement les URLs correspondantes dans `social.sources` et NE PARLE JAMAIS de notre propre pipeline vidéo."
+        if has_user_script:
+            topic_label = (
+                selected_topic
+                or (user_script.splitlines()[0][:120] if user_script else "")
+                or (pathlib.Path(str(user_pdfs[0].get("filename") or "")).stem if user_pdfs else "")
+                or "Sujet utilisateur"
             )
-            print(f"[storyboard_gen] Fast-path RSS news ({len(rss_direct)} articles, 1 Gemini call)", flush=True)
+            context_block = (
+                "MODE : DOCUMENTAIRE CINÉMATIQUE (`news`) ADAPTÉ AU SCRIPT UTILISATEUR\n"
+                f"Sujet : « {topic_label} ».\n"
+                "CONSIGNES POUR `news` AVEC SCRIPT UTILISATEUR :\n"
+                "- Respecte le ton du script (tutoiement ou vouvoiement tel qu'écrit) et n'injecte AUCUNE actualité externe.\n"
+                "- Sur chaque scène visuelle sans capture utilisateur dédiée, fournis `image_prompt` en ANGLAIS adapté au script (si une capture CAPTURE #i correspond, renseigne `screenshot_index`).\n"
+                "- Sur `hook` et `callout`, ajoute `emphasis_word` (1 mot fort en français) ; sur `limitation`/`checklist`, ajoute `stamp_text`."
+            )
         else:
-            brief, sources = _research_latest_news(client, recent, selected_topic or None)
-            time.sleep(1)
-        context_block = (
-            f"MODE : VEILLE ACTUALITÉ TECH / IA / CYBERSÉCURITÉ (STYLE DOCUMENTAIRE CINÉMATIQUE)\n"
-            f"Dossier factuel vérifié :\n{brief}\n\n"
-            "N'invente aucun chiffre qui ne figure pas dans le dossier ci-dessus.\n"
-            "CONSIGNES SPÉCIFIQUES AU FORMAT DOCUMENTAIRE (`news`) :\n"
-            "- Adopte le VOUVOIEMENT (`vous`, `votre`, `vos`) de façon cohérente dans toute la vidéo (y compris l'outro).\n"
-            "- Écris toute la narration comme UN SEUL RÉCIT ORAL FLUIDE ET RYTHMÉ (phrases courtes et percutantes de 8 à 16 mots).\n"
-            "- Raconte une histoire captivante (7 à 9 scènes, ~140 à 175 mots) avec `image_prompt` en ANGLAIS sur chaque scène visuelle.\n"
-            "- Sur `hook` et `callout`, ajoute `emphasis_word` (1 seul mot fort porteur de sens en français).\n"
-            "- Sur `limitation` ou `checklist`, ajoute `stamp_text` ('CRITIQUE', 'COMPROMIS', 'EXPLOITÉ' ou 'PATCHÉ')."
-        )
-        topic_label = selected_topic or "Actualité IA & Tech du jour"
+            rss_direct = [] if selected_topic else _fetch_rss_headlines(limit=12)
+            if not selected_topic and len(rss_direct) >= 3:
+                excluded = "\n".join(recent) if recent else "Aucun sujet précédent."
+                rss_lines = [
+                    f"{idx}. [{it['source']}] {it['title']} — {it['summary']} ({it['url']})"
+                    for idx, it in enumerate(rss_direct, 1)
+                ]
+                sources = [it["url"] for it in rss_direct[:5]]
+                brief = (
+                    "ACTUALITÉS RÉELLES DU JOUR (FLUX RSS VÉRIFIÉS) :\n"
+                    + "\n".join(rss_lines)
+                    + f"\n\nChoisis UNE actualité tech ou cybersécurité majeure parmi ces titres (INTERDIT de choisir un sujet déjà traité :\n{excluded})\n"
+                    + "Utilise uniquement les URLs correspondantes dans `social.sources` et NE PARLE JAMAIS de notre propre pipeline vidéo."
+                )
+                print(f"[storyboard_gen] Fast-path RSS news ({len(rss_direct)} articles, 1 Gemini call)", flush=True)
+            else:
+                brief, sources = _research_latest_news(client, recent, selected_topic or None)
+                time.sleep(1)
+            context_block = (
+                f"MODE : VEILLE ACTUALITÉ TECH / IA / CYBERSÉCURITÉ (STYLE DOCUMENTAIRE CINÉMATIQUE)\n"
+                f"Dossier factuel vérifié :\n{brief}\n\n"
+                "N'invente aucun chiffre qui ne figure pas dans le dossier ci-dessus.\n"
+                "CONSIGNES SPÉCIFIQUES AU FORMAT DOCUMENTAIRE (`news`) :\n"
+                "- Adopte le VOUVOIEMENT (`vous`, `votre`, `vos`) de façon cohérente dans toute la vidéo (y compris l'outro).\n"
+                "- Écris toute la narration comme UN SEUL RÉCIT ORAL FLUIDE ET RYTHMÉ (phrases courtes et percutantes de 8 à 16 mots).\n"
+                "- Raconte une histoire captivante (7 à 9 scènes, ~140 à 175 mots) avec `image_prompt` en ANGLAIS sur chaque scène visuelle.\n"
+                "- Sur `hook` et `callout`, ajoute `emphasis_word` (1 seul mot fort porteur de sens en français).\n"
+                "- Sur `limitation` ou `checklist`, ajoute `stamp_text` ('CRITIQUE', 'COMPROMIS', 'EXPLOITÉ' ou 'PATCHÉ')."
+            )
+            topic_label = selected_topic or "Actualité IA & Tech du jour"
     elif mode == "chibi":
         topic_label = (
             selected_topic
@@ -779,58 +808,99 @@ def generate_storyboard(
             "- Varie les poses Chibi dans `data.chibi_pose` (`present`, `stop`, `magnifier`, `shock`, `wink`, `point`) et définis `s01.data.rail_labels` (3 labels courts) + `data.rail_step` (0..3)."
         )
     elif mode == "story3d":
-        topic_label = selected_topic or "Que se passe-t-il si tu débranches Internet pendant 24 heures ?"
+        topic_label = (
+            selected_topic
+            or (user_script.splitlines()[0][:120] if user_script else "")
+            or (pathlib.Path(str(user_pdfs[0].get("filename") or "")).stem if user_pdfs else "")
+            or "Que se passe-t-il si tu débranches Internet pendant 24 heures ?"
+        )
         context_block = (
             f"MODE : HISTOIRE 3D CUTAWAY STYLE ZACK D FILMS ('QUE SE PASSE-T-IL SI...')\n"
             f"Histoire / Phénomène demandé : « {topic_label} ».\n"
-            "CONSIGNES POUR `story3d` (8 à 10 scènes `shot`, dernière scène `outro`) :\n"
+            "CONSIGNES POUR `story3d` (7 à 10 scènes `shot`, dernière scène `outro`) :\n"
             "- Ton calme, factuel, hypnotique et progressif (phrases directes de 10 à 18 mots).\n"
-            "- Sur CHAQUE scène (`s01..sNN`), renseigne `data.visual_prompt` en ANGLAIS décrivant précisément une scène 3D cutaway style Pixar/Blender (avec le même personnage/objet fil rouge et une coupe anatomique ou mécanique claire, sans texte dans l'image).\n"
-            "- Utilise `type: \"shot\"` sur les scènes 1 à N-1 et `type: \"outro\"` sur la dernière scène avec le twist final ou la morale."
+            "- Sur CHAQUE scène (`s01..sNN`), renseigne `data.visual_prompt` en ANGLAIS décrivant précisément une scène 3D cutaway style Pixar/Blender (sans texte dans l'image) ; si une capture CAPTURE #i est pertinente sur une scène, renseigne aussi `data.screenshot_index`.\n"
+            "- Utilise `type: \"shot\"` sur les scènes 1 à N-1 et `type: \"outro\"` sur la dernière scène avec le twist final ou CTA."
         )
     elif mode == "pop":
-        topic_label = selected_topic or "Comment fonctionnent les Agents IA en 4 étapes simples"
+        topic_label = (
+            selected_topic
+            or (user_script.splitlines()[0][:120] if user_script else "")
+            or (pathlib.Path(str(user_pdfs[0].get("filename") or "")).stem if user_pdfs else "")
+            or "Comment fonctionnent les Agents IA en 4 étapes simples"
+        )
         context_block = (
             f"MODE : EXPLICATIF POP NÉO-BRUTALISTE + MASCOTTE (COULEURS VIVES, GROS CONTOURS NOIRS)\n"
             f"Sujet à vulgariser : « {topic_label} ».\n"
-            "CONSIGNES POUR `pop` (7 à 9 scènes : `hook`, puis `cards4`/`levels`/`checklist`/`big_stat`/`versus`/`limitation`/`callout`, fini par `outro`) :\n"
-            "- Tutoiement fun et punchy. Renseigne `mascot_expr` ('wink'|'happy'|'smug'|'worry') sur `hook` et `callout`."
+            "CONSIGNES POUR `pop` (6 à 10 scènes : `hook`, puis `cards4`/`levels`/`checklist`/`window`/`big_stat`/`versus`/`limitation`/`callout`, fini par `outro`) :\n"
+            "- Tutoiement fun et punchy. Renseigne `mascot_expr` ('wink'|'happy'|'smug'|'worry') sur `hook` et `callout`.\n"
+            "- Utilise `window` (ou `screenshot_index`) pour les captures fournies, `user_icon_index`/`icon_index` pour les icônes fournies, et `cta_keyword` en `outro` si le script demande de commenter un mot-clé."
         )
     elif mode == "docu":
-        topic_label = selected_topic or "Comment une petite équipe a bâti une infrastructure mondiale en 5 ans"
+        topic_label = (
+            selected_topic
+            or (user_script.splitlines()[0][:120] if user_script else "")
+            or (pathlib.Path(str(user_pdfs[0].get("filename") or "")).stem if user_pdfs else "")
+            or "Comment une petite équipe a bâti une infrastructure mondiale en 5 ans"
+        )
+        docu_struct = (
+            "- Garde la structure de ton script/PDF avec les codes Documentaire (tu peux intégrer `window` pour les captures, `cards4`/`checklist`/`limitation`/`big_stat`, et en option `chapters` ou `rewind` si le script s'y prête ; termine sur `outro` avec `poster_title` ou `cta_keyword`).\n"
+            "- Respecte le ton (tu/vous) choisi par l'utilisateur."
+            if has_user_script
+            else "- Vouvoiement journalistique sérieux et rythmé.\n- Inclus obligatoirement une scène `type: \"chapters\"` (4 items 1/4→4/4), une scène `type: \"rewind\"` (`data.from_year`, `data.to_year`), `big_stat`, `cards4`, et termine sur `type: \"outro\"` (`data.poster_title: \"DOCUMENTAIRE\"`)."
+        )
         context_block = (
             f"MODE : DOCUMENTAIRE ÉDITORIAL INSTITUTIONNEL (NOIR / ROUGE / CRÈME / JAUNE / VERT FORÊT)\n"
             f"Sujet documentaire : « {topic_label} ».\n"
-            "CONSIGNES POUR `docu` (7 à 9 scènes) :\n"
-            "- Vouvoiement journalistique sérieux et rythmé.\n"
+            "CONSIGNES POUR `docu` (6 à 10 scènes) :\n"
+            f"{docu_struct}\n"
             "- DANS `display`, encadre 1 à 2 mots-clés forts par scène entre crochets `[...]` pour les surligner en boîte jaune dans les sous-titres !\n"
-            "- Inclus obligatoirement une scène `type: \"chapters\"` (avec 4 items dans `data.items` pour l'écran À VENIR 1/4→4/4), une scène `type: \"rewind\"` (`data.from_year`, `data.to_year` pour ◀◀ RETOUR EN ARRIÈRE), `big_stat`, `cards4`, et termine sur `type: \"outro\"` (`data.poster_title: \"DOCUMENTAIRE\"`).\n"
-            "- Ajoute `data.image_prompt` en anglais sur les scènes illustrées."
+            "- Ajoute `data.image_prompt` en anglais sur les scènes illustrées sans capture fournie."
         )
     elif mode == "saas":
-        topic_label = selected_topic or "Automatisez vos rapports clients en 1 clic grâce à votre assistant IA"
+        topic_label = (
+            selected_topic
+            or (user_script.splitlines()[0][:120] if user_script else "")
+            or (pathlib.Path(str(user_pdfs[0].get("filename") or "")).stem if user_pdfs else "")
+            or "Automatisez vos rapports clients en 1 clic grâce à votre assistant IA"
+        )
+        saas_req = (
+            "- Démarre par `hook` et termine par `outro` (`data.cta`), et choisis librement `window` (avec `screenshot_index`/`panels`), `cards4` (2 à 4 cartes avec `user_icon_index`), `checklist`, `limitation`, `big_stat`, ou `toggle` selon les scènes du script."
+            if has_user_script
+            else "- Démarre par `type: \"hook\"`, inclus obligatoirement une scène `type: \"toggle\"` (`data.off_label`, `data.on_label`), des scènes `cards4` / `big_stat`, et termine sur `type: \"outro\"` avec `data.cta`."
+        )
         context_block = (
             f"MODE : MOTION DESIGN PRODUIT / SAAS STYLE APPLE & LINEAR (DARK GLASS + COBALT + DAYLIGHT)\n"
             f"Produit / Service à présenter : « {topic_label} ».\n"
-            "CONSIGNES POUR `saas` (6 à 8 scènes) :\n"
-            "- Démarre par `type: \"hook\"`, inclus obligatoirement une scène `type: \"toggle\"` (avec `data.off_label` et `data.on_label` pour l'interrupteur iOS Avant/Après), des scènes `cards4` / `big_stat`, et termine sur `type: \"outro\"` avec `data.cta`."
+            "CONSIGNES POUR `saas` (6 à 10 scènes) :\n"
+            f"{saas_req}"
         )
     else:
-        if not selected_topic:
+        if not selected_topic and not has_user_script:
             excluded = "\n".join(recent)
             selected_topic = (
                 "Un concept technique fondamental (IA, Cybersécurité, Cloud, DevOps ou Architecture Web) "
                 f"non encore traité dans cette liste :\n{excluded}"
             )
+        topic_label = (
+            selected_topic
+            or (user_script.splitlines()[0][:120] if user_script else "")
+            or (pathlib.Path(str(user_pdfs[0].get("filename") or "")).stem if user_pdfs else "")
+            or "Concept technique"
+        )
+        concept_struct = (
+            "- Adapte la progression `data.chapter` (« 1 ... », « 2 ... », « 3 ... ») directement aux étapes du script fourni.\n"
+            "- Utilise `window` (`screenshot_index` + `icon_index`) dès qu'une capture utilisateur est pertinente, et `user_icon_index` dans `cards4`/`levels` pour ses vraies icônes."
+            if has_user_script
+            else "- Adopte le TUTOIEMENT (`tu`, `ton`, `tes`) et structure en 3 chapitres (`1 C'est quoi ?`, `2 Comment ça marche`, `3 En pratique`) dans `data.chapter`.\n- Sur `cards4`/`levels`, indique un vrai slug d'icône Lucide sur chaque item."
+        )
         context_block = (
             f"MODE : EXPLICATION D'UN CONCEPT CLÉ INFORMATIQUE / IA / CYBER (STYLE APPLE UI / ÉDITORIAL)\n"
-            f"Sujet à expliquer clairement à un public francophone curieux de tech : « {selected_topic} ».\n"
+            f"Sujet à expliquer : « {topic_label} ».\n"
             "CONSIGNES SPÉCIFIQUES AU FORMAT EXPLICATIF (`concept`) :\n"
-            "- Adopte le TUTOIEMENT (`tu`, `ton`, `tes`) et structure en 3 chapitres (`1 C'est quoi ?`, `2 Comment ça marche`, `3 En pratique`) dans `data.chapter`.\n"
-            "- Sur `cards4`/`levels`, indique un vrai slug d'icône Lucide sur chaque item.\n"
+            f"{concept_struct}\n"
             "- INTERDIT d'utiliser la couleur `'white'` dans `title_lines`."
         )
-        topic_label = selected_topic
 
     extra_directives: list[str] = []
     if has_user_script:
@@ -845,7 +915,8 @@ def generate_storyboard(
             "2. NE SOIS PAS RIGIDE / CARRÉ : ne te contente pas de découper platement le texte ! Injecte TOUT le savoir-faire du format "
             f"`{mode}` : transforme les chiffres en `big_stat`/compteurs, les étapes/outils en `cards4`/terminaux, les comparaisons en `versus`/`limitation`, "
             "les interfaces en `window`, et ajoute de courtes transitions orales fluides si une phrase en a besoin.\n"
-            "3. Pense visuel & animations : chaque scène doit déclencher de vraies micro-animations adaptées à ce qui est dit."
+            "3. INTERDICTION D'HALLUCINATION : n'invente JAMAIS de marques, chiffres, années ou exemples issus d'un autre sujet ou d'un ancien modèle s'ils ne figurent pas dans ce script/PDF.\n"
+            "4. Pense visuel & animations : chaque scène doit déclencher de vraies micro-animations adaptées à ce qui est dit."
         )
     if creative_notes:
         extra_directives.append(f"NOTES ET ENVIES CRÉATIVES DE L'UTILISATEUR :\n« {creative_notes} »")
@@ -993,6 +1064,7 @@ def revise_storyboard(
 
     scene_guide = CHIBI_SCENE_CATALOG_GUIDE if storyboard.mode == "chibi" else SCENE_CATALOG_GUIDE
     ctx_assets = storyboard.context_assets or {}
+    has_user_script = bool(str(ctx_assets.get("user_script") or "").strip() or ctx_assets.get("user_pdfs"))
     revise_media_parts = (
         _build_vision_asset_parts(
             list(ctx_assets.get("user_screenshots") or []),
@@ -1029,7 +1101,7 @@ CONSIGNES :
         mode=storyboard.mode,
         topic_hint=storyboard.topic,
         brand=brand,
-        enforce_brand_outro=(not touches_outro and storyboard.mode in ("news", "concept", "pop")),
+        enforce_brand_outro=(not touches_outro and not has_user_script and storyboard.mode in ("news", "concept", "pop")),
         aspect_ratio=storyboard.aspect_ratio,
         context_assets=storyboard.context_assets,
         media_parts=revise_media_parts or None,

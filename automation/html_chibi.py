@@ -8,9 +8,18 @@ import pathlib
 import re
 from typing import Any
 
-from automation.html_utils import capture_webpage_screenshot
+from automation.html_utils import (
+    capture_webpage_screenshot,
+    collect_clean_icon_uris,
+    collect_screenshot_uris,
+    extract_cta_keyword,
+    pick_asset_uri,
+    prepare_clean_icon,
+)
 from automation.media_assets import fetch_brand_logo
 from automation.schema import SceneSpec, VideoStoryboard
+
+_prepare_clean_icon = prepare_clean_icon
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parent.parent
 CHIBI_ASSETS_DIR = REPO_ROOT / "assets" / "chibi"
@@ -52,94 +61,7 @@ def _uri(path: pathlib.Path | None) -> str:
     return ""
 
 
-def _crop_square_rgba(im: Any) -> Any:
-    """Crop RGBA image to its non-transparent bbox with ~8% square margin."""
-    from PIL import Image
-
-    alpha = im.getchannel("A")
-    bbox = alpha.point(lambda p: 255 if p > 18 else 0).getbbox()
-    if not bbox:
-        return im
-    cropped = im.crop(bbox)
-    cw, ch = cropped.size
-    side = max(cw, ch)
-    pad = max(8, int(round(side * 0.08)))
-    canvas_side = side + 2 * pad
-    out = Image.new("RGBA", (canvas_side, canvas_side), (0, 0, 0, 0))
-    out.paste(cropped, ((canvas_side - cw) // 2, (canvas_side - ch) // 2), cropped)
-    return out
-
-
-def _prepare_clean_icon(src_path: pathlib.Path, out_dir: pathlib.Path, idx: int) -> pathlib.Path:
-    """Remove solid black or white corner backgrounds from JPEG/PNG icons into crisp RGBA PNGs."""
-    if not src_path.is_file():
-        return src_path
-    try:
-        from collections import deque
-        import numpy as np
-        from PIL import Image, ImageFilter
-
-        with Image.open(src_path) as raw:
-            im = raw.convert("RGBA")
-        w, h = im.size
-        if w < 16 or h < 16:
-            return src_path
-
-        out_path = out_dir / f"icon_clean_{idx:02d}.png"
-        alpha_arr = np.asarray(im.getchannel("A"))
-        if int(alpha_arr.min()) < 240:
-            _crop_square_rgba(im).save(out_path, format="PNG")
-            return out_path
-
-        rgb = np.asarray(im.convert("RGB"), dtype=np.int16)
-        corners = np.array([rgb[0, 0], rgb[0, w - 1], rgb[h - 1, 0], rgb[h - 1, w - 1]])
-        spread = int((corners.max(axis=0) - corners.min(axis=0)).max())
-        mean_bg = corners.mean(axis=0)
-        is_dark_bg = bool(mean_bg.max() <= 34)
-        is_light_bg = bool(mean_bg.min() >= 230)
-        if spread > 28 or not (is_dark_bg or is_light_bg):
-            return src_path
-
-        # Downsample for fast O(N) corner-connected BFS, then refine at full resolution
-        max_dim = 220
-        scale = min(1.0, max_dim / max(w, h))
-        sw, sh = max(16, int(round(w * scale))), max(16, int(round(h * scale)))
-        rgb_small = np.asarray(im.convert("RGB").resize((sw, sh), Image.Resampling.BILINEAR), dtype=np.int16)
-        dist_small = np.abs(rgb_small - mean_bg[None, None, :]).max(axis=2) <= 44
-        cand = dist_small.tolist()
-        vis = [[False] * sw for _ in range(sh)]
-        q: deque[tuple[int, int]] = deque()
-        for py, px in ((0, 0), (0, sw - 1), (sh - 1, 0), (sh - 1, sw - 1)):
-            if cand[py][px] and not vis[py][px]:
-                vis[py][px] = True
-                q.append((py, px))
-        while q:
-            cy, cx = q.popleft()
-            if cy > 0 and cand[cy - 1][cx] and not vis[cy - 1][cx]:
-                vis[cy - 1][cx] = True
-                q.append((cy - 1, cx))
-            if cy + 1 < sh and cand[cy + 1][cx] and not vis[cy + 1][cx]:
-                vis[cy + 1][cx] = True
-                q.append((cy + 1, cx))
-            if cx > 0 and cand[cy][cx - 1] and not vis[cy][cx - 1]:
-                vis[cy][cx - 1] = True
-                q.append((cy, cx - 1))
-            if cx + 1 < sw and cand[cy][cx + 1] and not vis[cy][cx + 1]:
-                vis[cy][cx + 1] = True
-                q.append((cy, cx + 1))
-
-        vis_small = Image.fromarray(np.asarray(vis, dtype=np.uint8) * 255, mode="L")
-        vis_full = np.asarray(vis_small.resize((w, h), Image.Resampling.BILINEAR)) > 96
-        dist_full = np.abs(rgb - mean_bg[None, None, :]).max(axis=2) <= 42
-        bg_mask = vis_full & dist_full
-
-        new_alpha = np.where(bg_mask, 0, 255).astype(np.uint8)
-        alpha_img = Image.fromarray(new_alpha, mode="L").filter(ImageFilter.GaussianBlur(radius=0.7))
-        im.putalpha(alpha_img)
-        _crop_square_rgba(im).save(out_path, format="PNG")
-        return out_path
-    except Exception:
-        return src_path
+_pick_asset_uri = pick_asset_uri
 
 
 def _parse_int_opt(val: Any) -> int | None:
@@ -157,49 +79,7 @@ def _parse_int_opt(val: Any) -> int | None:
 
 
 def _extract_cta_keyword(d: dict[str, Any], display: str) -> str:
-    explicit = str(d.get("cta_keyword") or "").strip()
-    if explicit:
-        return explicit.upper()[:16]
-    m = re.search(
-        r"commente[rz]?\s+(?:le\s+mot\s+)?[«\"']?\{?([A-Za-z0-9À-ÿ_-]{2,16})\}?",
-        display or "",
-        re.IGNORECASE,
-    )
-    if m:
-        return m.group(1).strip().upper()[:16]
-    return "INFO"
-
-
-def _collect_asset_uris(ctx: dict[str, Any], key: str) -> list[str]:
-    uris: list[str] = []
-    for item in ctx.get(key) or []:
-        if not isinstance(item, dict):
-            continue
-        p_str = str(item.get("path") or "").strip()
-        u = _uri(pathlib.Path(p_str)) if p_str else ""
-        if u:
-            uris.append(u)
-    return uris
-
-
-def _pick_asset_uri(
-    index_val: Any,
-    uris: list[str],
-    cursor: list[int] | None = None,
-    fallback: str = "",
-) -> str:
-    if uris:
-        try:
-            idx_int = int(index_val)
-            if 1 <= idx_int <= len(uris):
-                return uris[idx_int - 1]
-        except (TypeError, ValueError):
-            pass
-        if cursor is not None:
-            chosen = uris[cursor[0] % len(uris)]
-            cursor[0] += 1
-            return chosen
-    return fallback
+    return extract_cta_keyword(d, display) or "INFO"
 
 
 def _parse_chibi_units(
@@ -366,22 +246,8 @@ def build_chibi_html(
     avatar_thumb = _uri(CHIBI_ASSETS_DIR / "chibi_avatar_thumb.png")
 
     ctx = storyboard.context_assets or {}
-    user_media = str(ctx.get("user_media_path") or "").strip()
-    user_media_uri = _uri(pathlib.Path(user_media)) if user_media else ""
-    screenshot_uris = _collect_asset_uris(ctx, "user_screenshots")
-    if not screenshot_uris and user_media_uri:
-        screenshot_uris = [user_media_uri]
-    icon_uris: list[str] = []
-    for i_idx, item in enumerate(ctx.get("user_icons") or [], 1):
-        if not isinstance(item, dict):
-            continue
-        p_str = str(item.get("path") or "").strip()
-        if not p_str:
-            continue
-        clean_p = _prepare_clean_icon(pathlib.Path(p_str), media_dir, i_idx)
-        u = _uri(clean_p)
-        if u:
-            icon_uris.append(u)
+    screenshot_uris = collect_screenshot_uris(ctx)
+    icon_uris = collect_clean_icon_uris(ctx, media_dir)
     shot_cursor = [0]
     target_logo_cache: dict[str, str] = {}
 

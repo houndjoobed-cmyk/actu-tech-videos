@@ -8,6 +8,7 @@ import html
 import json
 import os
 import pathlib
+import shutil
 from typing import Any
 
 import requests
@@ -262,6 +263,28 @@ def _extract_docx_text(docx_path: pathlib.Path) -> str:
     return "\n".join(paragraphs).strip()
 
 
+def purge_work_dir(work_dir: pathlib.Path) -> None:
+    """Remove any leftover media, PDFs, or HTML artifacts from a previous local run."""
+    if not work_dir.exists():
+        return
+    for sub in ("user_assets", "user_docs", "media", "media3d"):
+        shutil.rmtree(work_dir / sub, ignore_errors=True)
+    for pattern in (
+        "user_media.*",
+        "rush_input.*",
+        "topic_voice_*.*",
+        "composition_*.html",
+        "concept.html",
+        "silent.mp4",
+        "mix.wav",
+    ):
+        for p in work_dir.glob(pattern):
+            try:
+                p.unlink()
+            except OSError:
+                pass
+
+
 def cmd_generate(args: argparse.Namespace) -> None:
     brand = _load_json(BRAND_PATH, {})
     topics_cfg = _load_json(TOPICS_PATH, {"priority_queue": [], "concept_bank": []})
@@ -281,6 +304,7 @@ def cmd_generate(args: argparse.Namespace) -> None:
     reporter.start("storyboard", "Préparation média & écriture scénario…")
 
     try:
+        purge_work_dir(WORK_DIR)
         WORK_DIR.mkdir(parents=True, exist_ok=True)
         OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
         context_assets: dict[str, Any] = {}

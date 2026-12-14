@@ -29,6 +29,178 @@ MUTED_HEX = "#736C62"
 WINDOWS_CHROME_PATH = r"C:\Program Files\Google\Chrome\Application\chrome.exe"
 
 
+def _uri_from_path(path: pathlib.Path | None) -> str:
+    if path and path.is_file():
+        return path.resolve().as_uri()
+    return ""
+
+
+def _crop_square_rgba(im: Any) -> Any:
+    """Crop RGBA image to its non-transparent bounding box with ~8% square padding."""
+    alpha = im.getchannel("A")
+    bbox = alpha.point(lambda p: 255 if p > 18 else 0).getbbox()
+    if not bbox:
+        return im
+    cropped = im.crop(bbox)
+    cw, ch = cropped.size
+    side = max(cw, ch)
+    pad = max(8, int(round(side * 0.08)))
+    canvas_side = side + 2 * pad
+    out = Image.new("RGBA", (canvas_side, canvas_side), (0, 0, 0, 0))
+    out.paste(cropped, ((canvas_side - cw) // 2, (canvas_side - ch) // 2), cropped)
+    return out
+
+
+def prepare_clean_icon(src_path: pathlib.Path, out_dir: pathlib.Path, idx: int) -> pathlib.Path:
+    """Remove solid black or white corner backgrounds from JPEG/PNG icons into crisp RGBA PNGs."""
+    if not src_path.is_file():
+        return src_path
+    try:
+        from collections import deque
+        from PIL import ImageFilter
+
+        out_dir.mkdir(parents=True, exist_ok=True)
+        with Image.open(src_path) as raw:
+            im = raw.convert("RGBA")
+        w, h = im.size
+        if w < 16 or h < 16:
+            return src_path
+
+        out_path = out_dir / f"icon_clean_{idx:02d}.png"
+        alpha_arr = np.asarray(im.getchannel("A"))
+        if int(alpha_arr.min()) < 240:
+            _crop_square_rgba(im).save(out_path, format="PNG")
+            return out_path
+
+        rgb = np.asarray(im.convert("RGB"), dtype=np.int16)
+        corners = np.array([rgb[0, 0], rgb[0, w - 1], rgb[h - 1, 0], rgb[h - 1, w - 1]])
+        spread = int((corners.max(axis=0) - corners.min(axis=0)).max())
+        mean_bg = corners.mean(axis=0)
+        is_dark_bg = bool(mean_bg.max() <= 34)
+        is_light_bg = bool(mean_bg.min() >= 230)
+        if spread > 28 or not (is_dark_bg or is_light_bg):
+            return src_path
+
+        max_dim = 220
+        scale = min(1.0, max_dim / max(w, h))
+        sw, sh = max(16, int(round(w * scale))), max(16, int(round(h * scale)))
+        rgb_small = np.asarray(im.convert("RGB").resize((sw, sh), Image.Resampling.BILINEAR), dtype=np.int16)
+        dist_small = np.abs(rgb_small - mean_bg[None, None, :]).max(axis=2) <= 44
+        cand = dist_small.tolist()
+        vis = [[False] * sw for _ in range(sh)]
+        q: deque[tuple[int, int]] = deque()
+        for py, px in ((0, 0), (0, sw - 1), (sh - 1, 0), (sh - 1, sw - 1)):
+            if cand[py][px] and not vis[py][px]:
+                vis[py][px] = True
+                q.append((py, px))
+        while q:
+            cy, cx = q.popleft()
+            if cy > 0 and cand[cy - 1][cx] and not vis[cy - 1][cx]:
+                vis[cy - 1][cx] = True
+                q.append((cy - 1, cx))
+            if cy + 1 < sh and cand[cy + 1][cx] and not vis[cy + 1][cx]:
+                vis[cy + 1][cx] = True
+                q.append((cy + 1, cx))
+            if cx > 0 and cand[cy][cx - 1] and not vis[cy][cx - 1]:
+                vis[cy][cx - 1] = True
+                q.append((cy, cx - 1))
+            if cx + 1 < sw and cand[cy][cx + 1] and not vis[cy][cx + 1]:
+                vis[cy][cx + 1] = True
+                q.append((cy, cx + 1))
+
+        vis_small = Image.fromarray(np.asarray(vis, dtype=np.uint8) * 255, mode="L")
+        vis_full = np.asarray(vis_small.resize((w, h), Image.Resampling.BILINEAR)) > 96
+        dist_full = np.abs(rgb - mean_bg[None, None, :]).max(axis=2) <= 42
+        bg_mask = vis_full & dist_full
+
+        new_alpha = np.where(bg_mask, 0, 255).astype(np.uint8)
+        alpha_img = Image.fromarray(new_alpha, mode="L").filter(ImageFilter.GaussianBlur(radius=0.7))
+        im.putalpha(alpha_img)
+        _crop_square_rgba(im).save(out_path, format="PNG")
+        return out_path
+    except Exception:
+        return src_path
+
+
+def collect_screenshot_uris(ctx: dict[str, Any]) -> list[str]:
+    """Return file:// URIs for all user-supplied screenshots in order."""
+    uris: list[str] = []
+    for item in ctx.get("user_screenshots") or []:
+        if not isinstance(item, dict):
+            continue
+        p_str = str(item.get("path") or "").strip()
+        u = _uri_from_path(pathlib.Path(p_str)) if p_str else ""
+        if u:
+            uris.append(u)
+    if not uris:
+        um = str(ctx.get("user_media_path") or "").strip()
+        if um:
+            u = _uri_from_path(pathlib.Path(um))
+            if u:
+                uris.append(u)
+    return uris
+
+
+def collect_clean_icon_uris(ctx: dict[str, Any], media_dir: pathlib.Path) -> list[str]:
+    """Return file:// URIs for user icons after solid-corner background removal."""
+    uris: list[str] = []
+    for idx, item in enumerate(ctx.get("user_icons") or [], 1):
+        if not isinstance(item, dict):
+            continue
+        p_str = str(item.get("path") or "").strip()
+        if not p_str:
+            continue
+        clean_p = prepare_clean_icon(pathlib.Path(p_str), media_dir, idx)
+        u = _uri_from_path(clean_p)
+        if u:
+            uris.append(u)
+    return uris
+
+
+def pick_asset_uri(
+    index_val: Any,
+    uris: list[str],
+    cursor: list[int] | None = None,
+    fallback: str = "",
+) -> str:
+    """Resolve 1-based user asset index safely with optional round-robin cursor."""
+    if uris:
+        try:
+            idx_int = int(index_val)
+            if 1 <= idx_int <= len(uris):
+                return uris[idx_int - 1]
+        except (TypeError, ValueError):
+            pass
+        if cursor is not None:
+            chosen = uris[cursor[0] % len(uris)]
+            cursor[0] += 1
+            return chosen
+    return fallback
+
+
+def format_stat_value(d: dict[str, Any], fallback: str = "0") -> str:
+    """Format stat_prefix + stat_value + stat_suffix without dropping explicit 0 values."""
+    val = d.get("stat_value")
+    if val is None or (isinstance(val, str) and not val.strip()):
+        return fallback
+    return f"{d.get('stat_prefix', '')}{val}{d.get('stat_suffix', '')}".strip()
+
+
+def extract_cta_keyword(d: dict[str, Any], display: str) -> str:
+    """Resolve explicit CTA keyword or extract it from 'Commente <MOT>'."""
+    explicit = str(d.get("cta_keyword") or "").strip()
+    if explicit:
+        return explicit.upper()[:16]
+    m = re.search(
+        r"commente[rz]?\s+(?:le\s+mot\s+)?[«\"']?\{?([A-Za-z0-9À-ÿ_-]{2,16})\}?",
+        display or "",
+        re.IGNORECASE,
+    )
+    if m:
+        return m.group(1).strip().upper()[:16]
+    return ""
+
+
 def _safe_float(val: Any, default: float | None = None) -> float | None:
     if val is None or isinstance(val, bool):
         return default

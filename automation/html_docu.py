@@ -10,7 +10,15 @@ from typing import Any
 
 from PIL import Image
 
-from automation.html_utils import _prepare_news_media, _smart_truncate
+from automation.html_utils import (
+    _prepare_news_media,
+    _smart_truncate,
+    collect_clean_icon_uris,
+    collect_screenshot_uris,
+    extract_cta_keyword,
+    format_stat_value,
+    pick_asset_uri,
+)
 from automation.schema import SceneSpec, VideoStoryboard
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parent.parent
@@ -23,14 +31,15 @@ def _uri(path: pathlib.Path | None) -> str:
 
 
 def _parse_docu_sub_tokens(display: str) -> list[tuple[str, bool]]:
-    """Split display text keeping [bracketed] tokens highlighted in yellow."""
+    """Split display text keeping [bracketed] or {braced} tokens highlighted in yellow."""
     tokens: list[tuple[str, bool]] = []
-    for m in re.finditer(r"\[([^\]]+)\]|([^\s\[]+)", display or ""):
-        if m.group(1) is not None:
-            for w in m.group(1).split():
+    for m in re.finditer(r"\[([^\]]+)\]|\{([^}]+)\}|([^\s\[\{]+)", display or ""):
+        hi_grp = m.group(1) if m.group(1) is not None else m.group(2)
+        if hi_grp is not None:
+            for w in hi_grp.split():
                 tokens.append((w, True))
         else:
-            raw = m.group(2)
+            raw = m.group(3)
             clean_check = raw.strip(".,:;!?…")
             is_hi = len(clean_check) >= 8 or clean_check.isupper()
             tokens.append((raw, is_hi))
@@ -94,6 +103,10 @@ def build_docu_html(
         Image.fromarray(arr).save(p, format="JPEG", quality=90)
         media_uris[sid_m] = _uri(p)
 
+    ctx = storyboard.context_assets or {}
+    screenshot_uris = collect_screenshot_uris(ctx)
+    icon_uris = collect_clean_icon_uris(ctx, media_dir)
+
     themes = ["theme-black", "theme-cream", "theme-red", "theme-forest", "theme-cream"]
     scene_divs: list[str] = []
     scene_events: dict[str, list[tuple[float, str, float]]] = {}
@@ -118,8 +131,9 @@ def build_docu_html(
         img_u = media_uris.get(sid, "")
 
         if idx == n_scenes - 1 or st == "outro":
-            main_t = html.escape(str(d.get("poster_title") or "DOCUMENTAIRE").upper())
-            sub_t = html.escape(_smart_truncate(str(d.get("tagline") or storyboard.topic), 46).upper())
+            cta_kw = extract_cta_keyword(d, sc.display)
+            main_t = html.escape(str(d.get("poster_title") or (f"COMMENTE {cta_kw}" if cta_kw else "DOCUMENTAIRE")).upper())
+            sub_t = html.escape(_smart_truncate(str(d.get("tagline") or d.get("dm1") or storyboard.topic), 46).upper())
             scene_divs.append(f"""
   <section class="scene theme-yellow" id="scene-{sid}">
     <div style="height:100%; display:flex; flex-direction:column; align-items:center; justify-content:center; padding:44px; text-align:center;">
@@ -133,10 +147,10 @@ def build_docu_html(
 
         elif st == "chapters":
             items = d.get("items") or [
-                {"title": "Origine du projet"},
-                {"title": "Architecture clé"},
-                {"title": "Impact réel"},
-                {"title": "Perspectives 2026"},
+                {"title": "Point de départ"},
+                {"title": "Méthode clé"},
+                {"title": "Mise en pratique"},
+                {"title": "À retenir"},
             ]
             cards = ""
             for ci, it in enumerate(items[:4], 1):
@@ -154,8 +168,8 @@ def build_docu_html(
             js_blocks.append(f"master.fromTo('#scene-{sid} .chap-card', {{ x: -30, opacity: 0 }}, {{ x: 0, opacity: 1, stagger: 0.28, duration: 0.28, ease: 'power2.out' }}, {sc_start:.4f} + 0.14);")
 
         elif st == "rewind":
-            yr_from = html.escape(str(d.get("from_year") or "2026"))
-            yr_to = html.escape(str(d.get("to_year") or "2021"))
+            yr_from = html.escape(str(d.get("from_year") or "AVANT"))
+            yr_to = html.escape(str(d.get("to_year") or "APRÈS"))
             scene_divs.append(f"""
   <section class="scene theme-black" id="scene-{sid}">
     <div class="scanlines"></div>
@@ -174,24 +188,59 @@ def build_docu_html(
             bg_img_html = (
                 f'<img src="{html.escape(img_u)}" class="doc-bg-img" alt=""/>' if img_u else ""
             )
+            panels = d.get("panels") if isinstance(d.get("panels"), list) and d.get("panels") else None
+            p0 = panels[0] if panels and isinstance(panels[0], dict) else d
+            explicit_shot = pick_asset_uri(p0.get("screenshot_index"), screenshot_uris)
             card_inner = ""
-            if st == "big_stat":
-                val = html.escape(f"{d.get('stat_prefix','')}{d.get('stat_value','95')}{d.get('stat_suffix',' %')}")
+            if st == "window" or (p0.get("screenshot_index") is not None and explicit_shot):
+                ic_u = pick_asset_uri(p0.get("icon_index"), icon_uris)
+                win_lbl = html.escape(_smart_truncate(str(p0.get("title") or d.get("window_title") or sc.kicker or storyboard.topic), 36))
+                badge_w = html.escape(_smart_truncate(str(p0.get("badge_text") or d.get("badge_text") or ""), 32))
+                ic_chip = f'<img src="{html.escape(ic_u)}" style="width:28px;height:28px;object-fit:contain;" alt=""/>' if ic_u else ""
+                if explicit_shot:
+                    card_inner = (
+                        f'<div class="doc-photo-frame" id="{sid}-box">'
+                        f'<img src="{html.escape(explicit_shot)}" style="width:100%; height:360px; object-fit:cover; display:block;" alt=""/>'
+                        f'<div style="background:#0C0C0C;color:#F5C400;padding:10px 14px;display:flex;align-items:center;gap:10px;font-weight:800;font-size:20px;">{ic_chip}<span>{win_lbl}</span></div>'
+                        f'</div>'
+                    )
+                else:
+                    p_sub = html.escape(_smart_truncate(str(p0.get("subtitle") or sc.display), 68))
+                    card_inner = (
+                        f'<div class="doc-box" id="{sid}-box" style="display:flex;align-items:center;gap:18px;">'
+                        f'{f"<img src={chr(34)}{html.escape(ic_u)}{chr(34)} style={chr(34)}width:72px;height:72px;object-fit:contain;flex-shrink:0;{chr(34)} alt={chr(34)}{chr(34)}/>" if ic_u else ""}'
+                        f'<div><div style="font-size:24px;font-weight:900;color:#F5C400;">{win_lbl}</div><div style="font-size:19px;margin-top:6px;">{p_sub}</div>{f"<div style=margin-top:8px;color:#51CF66;font-size:17px;font-weight:800;>{badge_w}</div>" if badge_w else ""}</div></div>'
+                    )
+            elif st == "big_stat":
+                val = html.escape(format_stat_value(d, sc.kicker or "0"))
                 lbl = html.escape(str(d.get("card_label") or "")[:36])
-                card_inner = f'<div class="doc-box" id="{sid}-box"><div style="font-size:96px; font-weight:900; color:#F5C400; line-height:1;">{val}</div><div style="font-size:24px; font-weight:800; margin-top:10px;">{lbl}</div></div>'
+                stat_ic = pick_asset_uri(d.get("icon_index"), icon_uris)
+                card_inner = f'<div class="doc-box" id="{sid}-box">{f"<div style=margin-bottom:10px;><img src={chr(34)}{html.escape(stat_ic)}{chr(34)} style={chr(34)}width:64px;height:64px;object-fit:contain;{chr(34)} alt={chr(34)}{chr(34)}/></div>" if stat_ic else ""}<div style="font-size:88px; font-weight:900; color:#F5C400; line-height:1;">{val}</div><div style="font-size:24px; font-weight:800; margin-top:10px;">{lbl}</div></div>'
             elif st in ("cards4", "checklist", "limitation", "levels"):
-                items = d.get("items") or [{"title": r} for r in (d.get("rows") or [d.get("good_label") or "Fait vérifié", d.get("bad_label") or "Point de vigilance"])]
-                rows_h = "".join(
-                    f'<div class="doc-bullet">▸ {html.escape(_smart_truncate(str(it.get("title") or it.get("label") if isinstance(it, dict) else it), 42))}</div>'
-                    for it in items[:4]
-                )
+                items = d.get("items") or [{"title": r} for r in (d.get("rows") or d.get("pills") or [x for x in (d.get("struck_label"), d.get("card_title"), d.get("card_sub"), d.get("good_label"), d.get("bad_label")) if x])] or [{"title": sc.display}]
+                rows_h = ""
+                for it in items[:4]:
+                    if isinstance(it, dict):
+                        lbl_i = _smart_truncate(str(it.get("title") or it.get("label") or ""), 42)
+                        u_ic_idx = it.get("user_icon_index") if it.get("user_icon_index") is not None else it.get("icon_index")
+                        ic_u = pick_asset_uri(u_ic_idx, icon_uris)
+                    else:
+                        lbl_i, ic_u = _smart_truncate(str(it), 42), ""
+                    ic_tag = f'<img src="{html.escape(ic_u)}" style="width:32px;height:32px;object-fit:contain;vertical-align:middle;margin-right:10px;" alt=""/>' if ic_u else "▸ "
+                    rows_h += f'<div class="doc-bullet">{ic_tag}{html.escape(lbl_i)}</div>'
                 card_inner = f'<div class="doc-box" id="{sid}-box">{rows_h}</div>'
+            elif st == "callout" and (d.get("line1") or d.get("flow_result") or d.get("card_title")):
+                c_title = html.escape(_smart_truncate(str(d.get("card_title") or d.get("line1") or sc.kicker), 40))
+                c_sub = html.escape(_smart_truncate(str(d.get("flow_result") or d.get("line2") or d.get("badge_text") or sc.display), 48))
+                ic_u = pick_asset_uri((d.get("flow_icons") or [None])[0] if isinstance(d.get("flow_icons"), list) and d.get("flow_icons") else d.get("icon_index"), icon_uris)
+                card_inner = f'<div class="doc-box" id="{sid}-box" style="display:flex;align-items:center;gap:16px;">{f"<img src={chr(34)}{html.escape(ic_u)}{chr(34)} style={chr(34)}width:64px;height:64px;object-fit:contain;{chr(34)} alt={chr(34)}{chr(34)}/>" if ic_u else ""}<div><div style="font-size:24px;font-weight:900;color:#F5C400;">{c_title}</div><div style="font-size:21px;font-weight:700;margin-top:6px;">{c_sub}</div></div></div>'
             elif idx == 0 and img_u:
                 card_inner = f'<div class="doc-photo-frame" id="{sid}-box"><img src="{html.escape(img_u)}" style="width:100%; height:360px; object-fit:cover; display:block;" alt=""/></div>'
 
+            use_bg = bool(bg_img_html and idx > 0 and not explicit_shot)
             scene_divs.append(f"""
   <section class="scene {th}" id="scene-{sid}">
-    {bg_img_html if idx > 0 else ""}
+    {bg_img_html if use_bg else ""}
     <div style="position:relative; z-index:4; padding:78px 42px 0;">
       <div class="doc-kicker">{kicker}</div>
       <div class="doc-3d-title" style="color:{t_col};">{html.escape(_smart_truncate(title_txt, 30).upper())}</div>

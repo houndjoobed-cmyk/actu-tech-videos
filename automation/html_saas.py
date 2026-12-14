@@ -8,7 +8,15 @@ import pathlib
 import re
 from typing import Any
 
-from automation.html_utils import _smart_truncate, capture_webpage_screenshot
+from automation.html_utils import (
+    _smart_truncate,
+    capture_webpage_screenshot,
+    collect_clean_icon_uris,
+    collect_screenshot_uris,
+    extract_cta_keyword,
+    format_stat_value,
+    pick_asset_uri,
+)
 from automation.schema import SceneSpec, VideoStoryboard
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parent.parent
@@ -61,14 +69,9 @@ def build_saas_html(
         raise FileNotFoundError("assets/vendor/gsap.min.js introuvable pour le rendu SaaS.")
 
     ctx = storyboard.context_assets or {}
-    ss_list = [
-        _uri(pathlib.Path(str(it.get("path"))))
-        for it in (ctx.get("user_screenshots") or [])
-        if isinstance(it, dict) and it.get("path")
-    ]
-    ss_list = [u for u in ss_list if u]
-    user_media = str(ctx.get("user_media_path") or "").strip()
-    shot_uri = _uri(pathlib.Path(user_media)) if user_media else (ss_list[0] if ss_list else "")
+    ss_list = collect_screenshot_uris(ctx)
+    icon_uris = collect_clean_icon_uris(ctx, media_dir)
+    shot_uri = ss_list[0] if ss_list else ""
     if not shot_uri:
         m_url = re.search(r"https?://[^\s<>\"]+", storyboard.topic or "")
         if m_url:
@@ -86,6 +89,7 @@ def build_saas_html(
         sid = entry["id"]
         sc: SceneSpec = entry["scene"]
         sc_start = float(entry["start"])
+        sc_dur = float(entry["D"])
         words = word_timings_by_scene.get(sid, [])
         sub_map[sid] = _build_sub_chunks(words, sc_start)
         evs: list[tuple[float, str, float]] = [(0.02, "whoosh", 0.34)] if idx > 0 else []
@@ -98,9 +102,11 @@ def build_saas_html(
         kicker = html.escape(_smart_truncate(sc.kicker or storyboard.topic, 30).upper())
         t_txt = html.escape(_smart_truncate(" ".join(seg[0] for row in sc.title_lines for seg in row) or storyboard.topic, 38))
 
+        raw_panels = d.get("panels") if isinstance(d.get("panels"), list) and d.get("panels") else None
+
         if st == "toggle":
-            off_lbl = html.escape(str(d.get("off_label") or "Avant • Lenteur manuelle")[:28])
-            on_lbl = html.escape(str(d.get("on_label") or "Après • Automatisé IA")[:28])
+            off_lbl = html.escape(str(d.get("off_label") or d.get("left_title") or "Avant")[:28])
+            on_lbl = html.escape(str(d.get("on_label") or d.get("right_title") or "Après")[:28])
             scene_divs.append(f"""
   <section class="scene {env_cls}" id="scene-{sid}">
     <div class="orb orb1"></div><div class="orb orb2"></div>
@@ -120,23 +126,49 @@ def build_saas_html(
     master.to('#{sid}-sw', {{ background: '#22C55E', duration: 0.22 }}, {sc_start:.4f} + 0.72);
     master.to('#{sid}-kn', {{ x: 42, duration: 0.22, ease: 'back.out(1.8)' }}, {sc_start:.4f} + 0.72);""")
 
-        elif (idx == 0 and shot_uri) or (d.get("screenshot_index") is not None and ss_list):
-            chosen_shot = shot_uri
-            if d.get("screenshot_index") is not None and ss_list:
-                try:
-                    si = int(d.get("screenshot_index"))
-                    if 1 <= si <= len(ss_list):
-                        chosen_shot = ss_list[si - 1]
-                except (TypeError, ValueError):
-                    pass
+        elif st == "window" or (d.get("screenshot_index") is not None and ss_list) or (idx == 0 and shot_uri and not d.get("right_icon_indices")):
+            panels = raw_panels[:2] if raw_panels else [{
+                "title": d.get("window_title") or t_txt,
+                "screenshot_index": d.get("screenshot_index"),
+                "icon_index": d.get("icon_index"),
+                "badge_text": d.get("badge_text") or "",
+                "subtitle": d.get("subtitle") or "",
+            }]
+            p_blocks: list[str] = []
+            max_w = "760px" if is_land else "620px"
+            max_h = "320px" if is_land else "400px"
+            for pi, ps in enumerate(panels):
+                if not isinstance(ps, dict):
+                    continue
+                chosen_shot = pick_asset_uri(ps.get("screenshot_index"), ss_list, fallback=(shot_uri if (idx == 0 and len(panels) == 1) else ""))
+                ic_u = pick_asset_uri(ps.get("icon_index"), icon_uris)
+                p_title = html.escape(_smart_truncate(str(ps.get("title") or t_txt), 34))
+                ic_chip = f'<img src="{html.escape(ic_u)}" style="width:28px;height:28px;object-fit:contain;" alt=""/>' if ic_u else ""
+                if chosen_shot:
+                    inner = (
+                        f'<div style="position:relative;border-radius:14px;overflow:hidden;">'
+                        f'<img src="{html.escape(chosen_shot)}" style="width:100%; height:{max_h}; object-fit:cover; display:block; transform:scale(1.04);" alt=""/>'
+                        f'<div style="position:absolute;left:14px;bottom:14px;background:rgba(15,23,42,0.86);color:#FFF;padding:7px 14px;border-radius:12px;display:flex;align-items:center;gap:8px;font-weight:800;font-size:17px;">{ic_chip}{p_title}</div>'
+                        f'</div>'
+                    )
+                else:
+                    p_sub = html.escape(_smart_truncate(str(ps.get("subtitle") or sc.display), 66))
+                    inner = (
+                        f'<div style="height:{max_h};display:flex;align-items:center;justify-content:center;gap:22px;padding:24px;">'
+                        f'{f"<img src={chr(34)}{html.escape(ic_u)}{chr(34)} style={chr(34)}width:92px;height:92px;object-fit:contain;{chr(34)} alt={chr(34)}{chr(34)}/>" if ic_u else ""}'
+                        f'<div style="text-align:left;"><div style="font-size:28px;font-weight:900;">{p_title}</div><div style="font-size:18px;opacity:0.8;margin-top:8px;">{p_sub}</div></div></div>'
+                    )
+                op_i = "1" if pi == 0 else "0"
+                p_blocks.append(f'<div id="{sid}-wp{pi}" style="{"position:relative;" if pi==0 else "position:absolute;inset:12px;"}opacity:{op_i};">{inner}</div>')
+
             scene_divs.append(f"""
   <section class="scene {env_cls}" id="scene-{sid}">
     <div class="orb orb1"></div><div class="orb orb2"></div>
     <div class="center-col">
       <div class="saas-kicker">{kicker}</div>
       <div class="saas-title">{t_txt}<span class="laser-line" id="{sid}-laser"></span></div>
-      <div class="glass-card" id="{sid}-shot" style="margin-top:26px; padding:12px; max-width:{'760px' if is_land else '620px'};">
-        <img src="{html.escape(chosen_shot)}" style="width:100%; max-height:{'320px' if is_land else '420px'}; object-fit:cover; border-radius:14px; display:block;" alt=""/>
+      <div class="glass-card" id="{sid}-shot" style="position:relative; margin-top:22px; padding:12px; width:{max_w};">
+        {"".join(p_blocks)}
       </div>
     </div>
   </section>""")
@@ -144,9 +176,61 @@ def build_saas_html(
             js_blocks.append(f"""
     master.to('#{sid}-laser', {{ scaleX: 1, duration: 0.45, ease: 'power2.out' }}, {sc_start:.4f} + 0.24);
     master.fromTo('#{sid}-shot', {{ y: 28, scale: 0.94, opacity: 0 }}, {{ y: 0, scale: 1, opacity: 1, duration: 0.40, ease: 'power3.out' }}, {sc_start:.4f} + 0.28);""")
+            if len(panels) > 1:
+                split_t = round(sc_start + sc_dur * 0.48, 4)
+                evs.append((round(sc_dur * 0.48, 3), "ui_pop", 0.42))
+                js_blocks.append(f"""
+    master.to('#{sid}-wp0', {{ opacity: 0, duration: 0.22 }}, {split_t:.4f} - 0.06);
+    master.fromTo('#{sid}-wp1', {{ opacity: 0, scale: 0.96 }}, {{ opacity: 1, scale: 1, duration: 0.30, ease: 'back.out(1.4)' }}, {split_t:.4f});""")
+
+        elif st == "big_stat":
+            val_s = html.escape(format_stat_value(d, sc.kicker or "0"))
+            lbl = html.escape(_smart_truncate(str(d.get("card_label") or sc.kicker or t_txt), 38))
+            stat_ic = pick_asset_uri(d.get("icon_index"), icon_uris)
+            scene_divs.append(f"""
+  <section class="scene {env_cls}" id="scene-{sid}">
+    <div class="orb orb1"></div><div class="orb orb2"></div>
+    <div class="center-col">
+      <div class="saas-kicker">{kicker}</div>
+      <div class="glass-card" id="{sid}-card" style="padding:36px 40px; margin-top:16px; display:flex; flex-direction:column; align-items:center; gap:14px;">
+        {f'<img src="{html.escape(stat_ic)}" style="width:74px;height:74px;object-fit:contain;" alt=""/>' if stat_ic else ''}
+        <div style="font-size:{'78px' if is_land else '68px'}; font-weight:900; color:#34D399; line-height:1;">{val_s}</div>
+        <div style="font-size:24px; font-weight:800;">{lbl}</div>
+      </div>
+    </div>
+  </section>""")
+            evs.append((0.26, "ding", 0.46))
+            js_blocks.append(f"master.fromTo('#{sid}-card', {{ scale: 0.88, opacity: 0 }}, {{ scale: 1, opacity: 1, duration: 0.36, ease: 'back.out(1.6)' }}, {sc_start:.4f} + 0.12);")
+
+        elif st in ("checklist", "limitation"):
+            rows = d.get("rows") or d.get("pills") or [
+                r for r in (d.get("struck_label"), d.get("card_title"), d.get("card_sub"), d.get("good_label"), d.get("bad_label")) if r
+            ] or [sc.display]
+            ic_u = pick_asset_uri(d.get("icon_index"), icon_uris)
+            ic_hdr = f'<img src="{html.escape(ic_u)}" style="width:48px;height:48px;object-fit:contain;margin-bottom:10px;" alt=""/>' if ic_u else ""
+            sym = "⚠️" if st == "limitation" else "✓"
+            r_html = "".join(
+                f'<div class="glass-card feat-card" style="padding:16px 22px;display:flex;align-items:center;gap:14px;"><span style="font-size:22px;font-weight:900;color:{"#F87171" if st=="limitation" else "#34D399"};">{sym}</span><span style="font-size:22px;font-weight:800;">{html.escape(_smart_truncate(str(r), 48))}</span></div>'
+                for r in rows[:4]
+            )
+            scene_divs.append(f"""
+  <section class="scene {env_cls}" id="scene-{sid}">
+    <div class="orb orb1"></div><div class="orb orb2"></div>
+    <div class="center-col">
+      {ic_hdr}
+      <div class="saas-kicker">{kicker}</div>
+      <div class="saas-title">{t_txt}<span class="laser-line" id="{sid}-laser"></span></div>
+      <div style="margin-top:22px; width:100%; display:flex; flex-direction:column; gap:12px;">{r_html}</div>
+    </div>
+  </section>""")
+            evs.append((0.26, "ui_pop", 0.42))
+            js_blocks.append(f"""
+    master.to('#{sid}-laser', {{ scaleX: 1, duration: 0.40, ease: 'power2.out' }}, {sc_start:.4f} + 0.18);
+    master.fromTo('#scene-{sid} .feat-card', {{ y: 20, opacity: 0 }}, {{ y: 0, opacity: 1, stagger: 0.14, duration: 0.30 }}, {sc_start:.4f} + 0.20);""")
 
         elif st == "outro" or idx == n_scenes - 1:
-            cta = html.escape(str(d.get("cta") or "Essayer maintenant →")[:28])
+            cta_kw = extract_cta_keyword(d, sc.display)
+            cta = html.escape(str(d.get("cta") or (f"Commente {cta_kw} →" if cta_kw else "Découvrir maintenant →"))[:28])
             scene_divs.append(f"""
   <section class="scene env-cobalt" id="scene-{sid}">
     <div class="orb orb1"></div><div class="orb orb2"></div>
@@ -160,25 +244,33 @@ def build_saas_html(
             js_blocks.append(f"master.fromTo('#{sid}-cta', {{ scale: 0.72, opacity: 0 }}, {{ scale: 1, opacity: 1, duration: 0.34, ease: 'back.out(1.8)' }}, {sc_start:.4f} + 0.16);")
 
         else:
-            items = d.get("items") or d.get("rows") or [
-                {"title": "Workflow instantané", "subtitle": "Zéro friction au quotidien"},
-                {"title": "Sécurité native", "subtitle": "Contrôle complet des données"},
-            ]
+            items = d.get("items") or d.get("rows")
+            if not items and isinstance(d.get("right_icon_indices"), list) and d["right_icon_indices"]:
+                items = [{"title": str(d.get("left_title") or "Avant"), "subtitle": str(d.get("left_badge") or ""), "user_icon_index": d.get("left_icon_index") or d.get("icon_index")}, {"title": str(d.get("right_title") or "Après"), "subtitle": str(d.get("right_badge") or ""), "user_icon_index": d["right_icon_indices"][0]}]
+            if not items and isinstance(d.get("flow_icons"), list) and d["flow_icons"]:
+                items = [{"title": str(d.get("flow_left_label") or "Outils"), "user_icon_index": d["flow_icons"][0]}, {"title": str(d.get("flow_center") or "Studio"), "subtitle": str(d.get("flow_result") or "")}]
+            if not items:
+                cand = [{"title": str(x)} for x in (d.get("line1"), d.get("line2"), d.get("card_title")) if x]
+                items = cand or [{"title": sc.kicker or t_txt, "subtitle": _smart_truncate(sc.display, 44)}]
             cards_h = ""
-            for ci, it in enumerate(items[:3]):
+            for ci, it in enumerate(items[:4]):
                 if isinstance(it, dict):
-                    ct = html.escape(_smart_truncate(str(it.get("title") or it.get("label") or "Module"), 24))
+                    ct = html.escape(_smart_truncate(str(it.get("title") or it.get("label") or sc.kicker or "Point"), 24))
                     cs = html.escape(_smart_truncate(str(it.get("subtitle") or it.get("sub") or ""), 38))
+                    u_ic_idx = it.get("user_icon_index") if it.get("user_icon_index") is not None else it.get("icon_index")
+                    ic_u = pick_asset_uri(u_ic_idx, icon_uris)
                 else:
-                    ct, cs = html.escape(str(it)[:24]), ""
-                cards_h += f'<div class="glass-card feat-card" id="{sid}-c{ci}"><div style="font-size:24px; font-weight:800;">{ct}</div>{f"<div style=margin-top:6px;font-size:17px;opacity:0.78;>{cs}</div>" if cs else ""}</div>'
+                    ct, cs, ic_u = html.escape(str(it)[:24]), "", ""
+                ic_box = f'<img src="{html.escape(ic_u)}" style="width:46px;height:46px;object-fit:contain;flex-shrink:0;" alt=""/>' if ic_u else ""
+                cards_h += f'<div class="glass-card feat-card" id="{sid}-c{ci}" style="display:flex;align-items:center;gap:14px;">{ic_box}<div style="min-width:0;"><div style="font-size:22px; font-weight:800;">{ct}</div>{f"<div style=margin-top:5px;font-size:16px;opacity:0.78;>{cs}</div>" if cs else ""}</div></div>'
+            cards_layout_style = "grid-template-columns:1fr 1fr;display:grid;" if len(items[:4]) == 4 and not is_land else ""
             scene_divs.append(f"""
   <section class="scene {env_cls}" id="scene-{sid}">
     <div class="orb orb1"></div><div class="orb orb2"></div>
     <div class="center-col">
       <div class="saas-kicker">{kicker}</div>
       <div class="saas-title">{t_txt}<span class="laser-line" id="{sid}-laser"></span></div>
-      <div class="cards-wrap">{cards_h}</div>
+      <div class="cards-wrap" style="{cards_layout_style}">{cards_h}</div>
     </div>
   </section>""")
             evs.append((0.25, "ui_pop", 0.42))

@@ -347,11 +347,24 @@ async function listProjectAssets(env, chatId) {
   return parsed.slice(0, 16);
 }
 
-async function clearProject(env, chatId) {
+async function clearProject(env, chatId, clearHistory = false, excludeMsgId = null) {
   if (!env.BOT_STATE) return;
   await env.BOT_STATE.delete(`project:${chatId}`);
-  const listRes = await env.BOT_STATE.list({ prefix: `asset:${chatId}:`, limit: 50 });
-  await Promise.all((listRes.keys || []).map((k) => env.BOT_STATE.delete(k.name)));
+  const keepKey = excludeMsgId ? `asset:${chatId}:${excludeMsgId}` : "";
+  let cursor = undefined;
+  do {
+    const listRes = await env.BOT_STATE.list({ prefix: `asset:${chatId}:`, limit: 100, cursor });
+    const toDelete = (listRes.keys || [])
+      .map((k) => k.name)
+      .filter((name) => !keepKey || name !== keepKey);
+    if (toDelete.length) {
+      await Promise.all(toDelete.map((name) => env.BOT_STATE.delete(name)));
+    }
+    cursor = listRes.list_complete ? undefined : listRes.cursor;
+  } while (cursor);
+  if (clearHistory) {
+    await env.BOT_STATE.delete(`chat_history:${chatId}`);
+  }
 }
 
 async function getChatHistory(env, chatId) {
@@ -571,7 +584,7 @@ async function createBriefAndTriggerGenerate(env, chatId, project, assets) {
     aspect,
   });
 
-  await clearProject(env, chatId);
+  await clearProject(env, chatId, true);
   return { briefId, mode, aspect, brief };
 }
 
@@ -793,7 +806,7 @@ Tu pilotes un studio vidéo cloud avec 8 formats :
 DERNIÈRE VIDÉO GÉNÉRÉE : ${lastVideoDesc}
 
 RÈGLES D'OR DE DÉCISION :
-1. "update_project" : quand l'utilisateur envoie un script (long texte >= 200 car., document PDF/TXT/MD/DOCX ou texte structuré), des captures/icônes, un sujet, ou précise des consignes ("respecte fidèlement le script mais ajoute les animations et le savoir-faire du format, ne sois pas trop carré"). Sauvegarde sans lancer tout de suite pour lui permettre d'ajouter d'autres images/notes, sauf s'il demande explicitement de lancer maintenant ! Propose 1 ou 2 idées d'animations concrètes adaptées au format.
+1. "update_project" : quand l'utilisateur envoie un script (long texte >= 200 car., document PDF/TXT/MD/DOCX ou texte structuré), des captures/icônes, un sujet, ou précise des consignes ("respecte fidèlement le script mais ajoute les animations et le savoir-faire du format, ne sois pas trop carré"). Sauvegarde sans lancer tout de suite pour lui permettre d'ajouter d'autres images/notes, sauf s'il demande explicitement de lancer maintenant ! Si un ancien dossier différent non lancé traîne encore et que l'utilisateur démarre un TOUT NOUVEAU script/PDF/sujet indépendant, mets "reset_previous_dossier": true pour purger les anciens médias/scripts !
 2. "launch_generate" : UNIQUEMENT quand l'utilisateur dit explicitement de lancer / générer / démarrer la vidéo ("lance", "vas-y", "génère", "fais la vidéo", "go") OU envoie une commande directe courte sans autre ajout attendu (et que le dossier ou son message contient un sujet/script/vocal/rush). Si le mode n'était pas précisé, déduis le meilleur format (par ex. "chibi" pour un tuto/script avec captures/icônes, "news" pour une actu).
 3. "analyze_reference" : quand l'utilisateur envoie une vidéo exemple / modèle (ou lien vidéo) en demandant d'analyser ce style, de faire "comme cette vidéo", ou "dis-moi ce dont tu as besoin pour faire pareil". (À ne pas confondre avec "montage" où il envoie SON propre rush face-cam à découper/sous-titrer.)
 4. "revise_video" / "publish_video" / "reject_video" : s'il demande de modifier, publier ou rejeter la dernière vidéo (utilise video_id de DERNIÈRE VIDÉO GÉNÉRÉE).
@@ -805,6 +818,7 @@ FORMAT DE RÉPONSE JSON STRICT UNIQUEMENT :
   "action": "chat" | "update_project" | "launch_generate" | "analyze_reference" | "revise_video" | "publish_video" | "reject_video" | "check_status" | "show_menu" | "clear_project",
   "reply_html": "Réponse claire et chaleureuse en français (HTML Telegram simple : <b>, <i>, <code> et retours à la ligne \\n uniquement ; JAMAIS de <br>).",
   "updates": {
+    "reset_previous_dossier": false,
     "mode": "news|concept|chibi|story3d|pop|docu|saas|montage|null",
     "aspect": "9:16|16:9|null",
     "topic": "court sujet si nouveau, sinon null",
@@ -853,43 +867,55 @@ FORMAT DE RÉPONSE JSON STRICT UNIQUEMENT :
     }
   }
 
-  // Apply project updates cleanly
+  // Apply project updates cleanly (with optional full reset of stale dossier)
   const upd = decision.updates || {};
-  if (upd.mode && MODE_META[upd.mode]) project.mode = upd.mode;
-  if (upd.aspect === "16:9" || upd.aspect === "9:16") project.aspect = upd.aspect;
-  if (upd.topic) project.topic = String(upd.topic).trim();
+  let curProject = project;
+  let curAssets = assets;
+  if (upd.reset_previous_dossier === true) {
+    const keepMsgId = att.mediaFileId ? att.msgId : null;
+    await clearProject(env, chatId, false, keepMsgId);
+    const nextMode = upd.mode && MODE_META[upd.mode] ? upd.mode : project.mode || modeHint || "";
+    curProject = emptyProject(nextMode);
+    curAssets = await listProjectAssets(env, chatId);
+  }
+  const nShotsCur = curAssets.filter((a) => a.kind !== "icon").length;
+  const nIconsCur = curAssets.filter((a) => a.kind === "icon").length;
+
+  if (upd.mode && MODE_META[upd.mode]) curProject.mode = upd.mode;
+  if (upd.aspect === "16:9" || upd.aspect === "9:16") curProject.aspect = upd.aspect;
+  if (upd.topic) curProject.topic = String(upd.topic).trim();
   if (upd.user_script) {
     const cleanScript = String(upd.user_script).trim();
     if (!/^\[.*(?:pdf|document|extrait|script|fichier).*\]$/i.test(cleanScript)) {
-      project.user_script = cleanScript;
+      curProject.user_script = cleanScript;
     }
   } else if (att.rawText && (att.rawText.length >= 220 || att.rawText.split("\n").length >= 3) && decision.action === "update_project") {
-    project.user_script = att.rawText;
+    curProject.user_script = att.rawText;
   }
   if (upd.creative_notes) {
-    project.creative_notes = project.creative_notes
-      ? `${project.creative_notes}\n${String(upd.creative_notes).trim()}`.trim()
+    curProject.creative_notes = curProject.creative_notes
+      ? `${curProject.creative_notes}\n${String(upd.creative_notes).trim()}`.trim()
       : String(upd.creative_notes).trim();
   }
   if (att.docFileId) {
-    project.script_docs = Array.isArray(project.script_docs) ? project.script_docs : [];
-    if (!project.script_docs.some((d) => d.file_id === att.docFileId) && project.script_docs.length < 4) {
-      project.script_docs.push({
+    curProject.script_docs = Array.isArray(curProject.script_docs) ? curProject.script_docs : [];
+    if (!curProject.script_docs.some((d) => d.file_id === att.docFileId) && curProject.script_docs.length < 4) {
+      curProject.script_docs.push({
         file_id: att.docFileId,
         filename: att.docFilename || "script.pdf",
         mime: att.docMime || "application/pdf",
       });
     }
   }
-  if (att.voiceFileId && !project.voice_file_ids.includes(att.voiceFileId)) {
-    project.voice_file_ids.push(att.voiceFileId);
+  if (att.voiceFileId && !curProject.voice_file_ids.includes(att.voiceFileId)) {
+    curProject.voice_file_ids.push(att.voiceFileId);
   }
   if (decision.action === "analyze_reference") {
-    if (att.rushFileId) project.reference_video_file_id = att.rushFileId;
-    if (att.rushUrl) project.reference_video_url = att.rushUrl;
+    if (att.rushFileId) curProject.reference_video_file_id = att.rushFileId;
+    if (att.rushUrl) curProject.reference_video_url = att.rushUrl;
   } else {
-    if (att.rushFileId) project.rush_file_id = att.rushFileId;
-    if (att.rushUrl && (project.mode === "montage" || !upd.mode)) project.rush_url = att.rushUrl;
+    if (att.rushFileId) curProject.rush_file_id = att.rushFileId;
+    if (att.rushUrl && (curProject.mode === "montage" || !upd.mode)) curProject.rush_url = att.rushUrl;
   }
 
   await appendChatHistory(env, chatId, "user", turnSummary || att.rawText);
@@ -898,7 +924,7 @@ FORMAT DE RÉPONSE JSON STRICT UNIQUEMENT :
   const reply = String(decision.reply_html || "").trim();
 
   if (act === "clear_project") {
-    await clearProject(env, chatId);
+    await clearProject(env, chatId, true);
     const outMsg = reply || "🧹 Dossier vidé ! Dis-moi quand tu veux démarrer un nouveau projet.";
     await appendChatHistory(env, chatId, "assistant", outMsg);
     await tgSend(env, outMsg, { reply_markup: PERSISTENT_KEYBOARD });
@@ -937,8 +963,8 @@ FORMAT DE RÉPONSE JSON STRICT UNIQUEMENT :
   }
 
   if (act === "analyze_reference") {
-    await saveProject(env, chatId, project);
-    const hasRef = Boolean(project.reference_video_file_id || project.reference_video_url);
+    await saveProject(env, chatId, curProject);
+    const hasRef = Boolean(curProject.reference_video_file_id || curProject.reference_video_url);
     if (!hasRef) {
       const askVid =
         reply ||
@@ -947,7 +973,7 @@ FORMAT DE RÉPONSE JSON STRICT UNIQUEMENT :
       await tgSend(env, askVid);
       return;
     }
-    await createBriefAndTriggerReference(env, chatId, project);
+    await createBriefAndTriggerReference(env, chatId, curProject);
     const refMsg =
       reply ||
       "🔎 <b>Analyse de ta vidéo modèle lancée en arrière-plan !</b>\nJe décortique son rythme, ses couleurs et sa structure, puis je te dis exactement de quoi j'ai besoin pour la reproduire.";
@@ -957,25 +983,25 @@ FORMAT DE RÉPONSE JSON STRICT UNIQUEMENT :
   }
 
   if (act === "launch_generate") {
-    if (!project.mode) project.mode = nShots || nIcons || project.user_script ? "chibi" : "news";
-    if (project.mode === "montage" && !project.rush_file_id && !project.rush_url) {
-      await saveProject(env, chatId, project);
+    if (!curProject.mode) curProject.mode = nShotsCur || nIconsCur || curProject.user_script ? "chibi" : "news";
+    if (curProject.mode === "montage" && !curProject.rush_file_id && !curProject.rush_url) {
+      await saveProject(env, chatId, curProject);
       await tgSend(env, "✂️ Pour le format <b>Studio Montage</b>, envoie d'abord ta vidéo brute (≤ 20 Mo ou lien Google Drive).", {
-        reply_markup: buildProjectKeyboard(project, assets),
+        reply_markup: buildProjectKeyboard(curProject, curAssets),
       });
       return;
     }
-    if (!projectHasLaunchableContent(project, assets) && !att.rawText) {
-      await saveProject(env, chatId, project);
+    if (!projectHasLaunchableContent(curProject, curAssets) && !att.rawText) {
+      await saveProject(env, chatId, curProject);
       await tgSend(env, "⚠️ Ton dossier est vide ! Envoie un sujet, un script ou des captures d'abord (ou clique ⚡ Sujet auto).", {
-        reply_markup: buildProjectKeyboard(project, assets),
+        reply_markup: buildProjectKeyboard(curProject, curAssets),
       });
       return;
     }
-    if (!project.topic && !project.user_script && att.rawText) {
-      project.topic = att.rawText;
+    if (!curProject.topic && !curProject.user_script && att.rawText) {
+      curProject.topic = att.rawText;
     }
-    const launched = await createBriefAndTriggerGenerate(env, chatId, project, assets);
+    const launched = await createBriefAndTriggerGenerate(env, chatId, curProject, curAssets);
     const meta = MODE_META[launched.mode] || { icon: "🎬", label: launched.mode };
     const finalMsg =
       (reply ? `${reply}\n\n` : "") +
@@ -986,19 +1012,19 @@ FORMAT DE RÉPONSE JSON STRICT UNIQUEMENT :
   }
 
   if (act === "update_project") {
-    await saveProject(env, chatId, project);
-    const summary = summarizeProjectHtml(project, assets);
+    await saveProject(env, chatId, curProject);
+    const summary = summarizeProjectHtml(curProject, curAssets);
     const msgOut = reply ? `${reply}\n\n${summary}` : summary;
     await appendChatHistory(env, chatId, "assistant", msgOut);
-    await tgSend(env, msgOut, { reply_markup: buildProjectKeyboard(project, assets) });
+    await tgSend(env, msgOut, { reply_markup: buildProjectKeyboard(curProject, curAssets) });
     return;
   }
 
   // Default: chat
-  await saveProject(env, chatId, project);
+  await saveProject(env, chatId, curProject);
   const chatOut = reply || "Dis-moi tout — je t'écoute !";
   await appendChatHistory(env, chatId, "assistant", chatOut);
-  const extra = projectHasLaunchableContent(project, assets) ? { reply_markup: buildProjectKeyboard(project, assets) } : {};
+  const extra = projectHasLaunchableContent(curProject, curAssets) ? { reply_markup: buildProjectKeyboard(curProject, curAssets) } : {};
   await tgSend(env, chatOut, extra);
 }
 
@@ -1103,7 +1129,7 @@ async function handleCallback(cq, env) {
   }
 
   if (data === "w_cancel" || data === "p_reset") {
-    await clearProject(env, chatId);
+    await clearProject(env, chatId, true);
     await tgApi(env, "answerCallbackQuery", { callback_query_id: cq.id, text: "Dossier vidé." });
     await tgSend(env, "🧹 Dossier vidé. Parle-moi ou appuie sur <b>🎬 Menu Formats</b> quand tu veux !");
     return;
@@ -1361,7 +1387,7 @@ async function handleMessage(msg, env) {
   }
 
   if (/^\/cancel\b/i.test(rawText) || rawText === "❌ Annuler") {
-    await clearProject(env, chatId);
+    await clearProject(env, chatId, true);
     await tgSend(env, "🧹 Dossier vidé et demande annulée. Quand tu es prêt, envoie ton message ou clique <b>🎬 Menu Formats</b>.");
     return;
   }

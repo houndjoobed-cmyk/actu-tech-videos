@@ -20,6 +20,11 @@ from automation.html_utils import (
     _safe_float,
     _smart_truncate,
     _snap_to_word,
+    collect_clean_icon_uris,
+    collect_screenshot_uris,
+    extract_cta_keyword,
+    format_stat_value,
+    pick_asset_uri,
 )
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parent.parent
@@ -102,6 +107,10 @@ def build_concept_html(
         if slug and slug not in logo_cache:
             logo_cache[slug] = fetch_brand_logo(slug, media_dir / f"logo_{slug}.png")
 
+    ctx = storyboard.context_assets or {}
+    screenshot_uris = collect_screenshot_uris(ctx)
+    icon_uris = collect_clean_icon_uris(ctx, media_dir)
+
     font_inter = _uri(REPO_ROOT / "fonts" / "Inter[opsz,wght].ttf")
     gsap_uri = _uri(REPO_ROOT / "assets" / "vendor" / "gsap.min.js")
     if not gsap_uri:
@@ -131,6 +140,11 @@ def build_concept_html(
         if sc.type == "outro":
             events = [(0.03, "ding", 0.56), (0.34, "ui_pop", 0.44), (0.72, "ui_click", 0.42)]
             scene_events[sid] = events
+            cta_kw = extract_cta_keyword(sc.data or {}, sc.display)
+            cta_raw = str((sc.data or {}).get("cta") or "").strip()
+            btn_txt = cta_raw or (f"Commente {cta_kw}" if cta_kw else "✓ Abonné")
+            dm_hint = str((sc.data or {}).get("dm1") or "").strip()
+            save_txt = _smart_truncate(dm_hint, 26) if dm_hint else "Sauvegarde"
             scene_divs.append(
                 f"""
                 <section class="scene scene-outro" id="scene-{sid}" data-sid="{sid}">
@@ -143,9 +157,9 @@ def build_concept_html(
                       </svg>
                       <div class="outro-name">{brand_spaced}</div>
                     </div>
-                    <div class="outro-btn outro-save" id="{sid}-save">Sauvegarde</div>
+                    <div class="outro-btn outro-save" id="{sid}-save">{html.escape(save_txt)}</div>
                     <div class="outro-btn-wrap" id="{sid}-subwrap">
-                      <div class="outro-btn outro-sub" id="{sid}-sub">✓ Abonné</div>
+                      <div class="outro-btn outro-sub" id="{sid}-sub">{html.escape(_smart_truncate(btn_txt, 22))}</div>
                       <div class="burst-ring" id="{sid}-burst"></div>
                     </div>
                     <div class="outro-meta" id="{sid}-meta">
@@ -185,7 +199,11 @@ def build_concept_html(
         if sc.type == "hook":
             hook_ico_slug = _pick_icon_slug(str(sc.data.get("icon") or ""), storyboard.topic, sc.display)
             hook_ico_uri = get_icon_uri(hook_ico_slug, TERRACOTTA_HEX)
-            if logo_uri:
+            user_hook_ic = pick_asset_uri(sc.data.get("left_icon_index") or sc.data.get("icon_index"), icon_uris)
+            hook_shot = pick_asset_uri(sc.data.get("screenshot_index"), screenshot_uris)
+            if user_hook_ic:
+                tile_inner = f'<img src="{html.escape(user_hook_ic)}" class="tile-logo" alt="" />'
+            elif logo_uri:
                 tile_inner = f'<img src="{html.escape(logo_uri)}" class="tile-logo" alt="" />'
             elif hook_ico_uri:
                 tile_inner = f'<div class="tile-tint"><img src="{html.escape(hook_ico_uri)}" class="tile-ico" alt="" /></div>'
@@ -193,9 +211,10 @@ def build_concept_html(
                 lbl = html.escape(str(slug or sc.data.get("mascot_label") or "IA")[:4].upper())
                 tile_inner = f'<div class="tile-dark">{lbl}</div>'
 
-            badge_txt = html.escape(_smart_truncate(str(sc.data.get("badge_text") or "EN 60 SECONDES"), 24))
-            sub_txt = html.escape(_smart_truncate(str(sc.data.get("hook_sub") or storyboard.topic), 64))
-            sub_ico_uri = get_icon_uri(_pick_icon_slug(str(sc.data.get("icon") or ""), sub_txt, ""), BLUE_HEX)
+            badge_txt = html.escape(_smart_truncate(str(sc.data.get("badge_text") or "L'ESSENTIEL"), 24))
+            sub_txt = html.escape(_smart_truncate(str(sc.data.get("hook_sub") or sc.data.get("hook_question") or storyboard.topic), 64))
+            sub_user_ic = pick_asset_uri(sc.data.get("icon_index"), icon_uris)
+            sub_ico_uri = sub_user_ic or get_icon_uri(_pick_icon_slug(str(sc.data.get("icon") or ""), sub_txt, ""), BLUE_HEX)
             t_tile = round(_snap_to_word(0.08, words, 0.18), 4)
             t_badge = round(_snap_to_word(0.28, words), 4)
             t_ctx = round(_snap_to_word(min(max(0.85, dur * 0.36), max(0.95, dur - 1.4)), words), 4)
@@ -205,14 +224,47 @@ def build_concept_html(
                 {"el": f"{sid}-badge", "t": t_badge, "kind": "pop"},
                 {"el": f"{sid}-ctx", "t": t_ctx, "kind": "card"},
             ]
+            ctx_card_html = (
+                f'<div class="shot-card anim-item" id="{sid}-ctx"><img src="{html.escape(hook_shot)}" class="shot-img" alt=""/></div>'
+                if hook_shot
+                else f'<div class="ui-card anim-item" id="{sid}-ctx">{_icon_img_or_glyph(sub_ico_uri, "•", "rgba(68,108,179,0.14)", BLUE_HEX)}<div class="card-txt"><div class="card-t">{sub_txt}</div></div></div>'
+            )
             body_html = f"""
               <div class="hook-wrap">
                 <div class="app-tile anim-item" id="{sid}-tile">{tile_inner}</div>
                 <div class="pill-badge anim-item" id="{sid}-badge">{badge_txt}</div>
-                <div class="ui-card anim-item" id="{sid}-ctx">
-                  {_icon_img_or_glyph(sub_ico_uri, "•", "rgba(68,108,179,0.14)", BLUE_HEX)}
-                  <div class="card-txt"><div class="card-t">{sub_txt}</div></div>
+                {ctx_card_html}
+              </div>
+            """
+
+        elif sc.type == "window" or (sc.data.get("screenshot_index") is not None and screenshot_uris):
+            panels = sc.data.get("panels") if isinstance(sc.data.get("panels"), list) and sc.data.get("panels") else None
+            p0 = panels[0] if panels and isinstance(panels[0], dict) else sc.data
+            shot_u = pick_asset_uri(p0.get("screenshot_index"), screenshot_uris)
+            ic_u = pick_asset_uri(p0.get("icon_index"), icon_uris)
+            win_title = html.escape(_smart_truncate(str(p0.get("title") or sc.data.get("window_title") or sc.kicker or storyboard.topic), 36))
+            badge_w = html.escape(_smart_truncate(str(p0.get("badge_text") or sc.data.get("badge_text") or ""), 30))
+            t_w = round(_snap_to_word(0.14, words), 4)
+            t_b = round(_snap_to_word(max(0.65, min(dur - 1.0, dur * 0.48)), words), 4)
+            events.extend([(t_w, "ui_pop", 0.48), (t_b, "ui_click", 0.42)])
+            spec["items"] = [{"el": f"{sid}-win", "t": t_w, "kind": "card"}]
+            badge_div = ""
+            if badge_w:
+                spec["items"].append({"el": f"{sid}-wbdg", "t": t_b, "kind": "pop"})
+                badge_div = f'<div class="sage-pill anim-item" id="{sid}-wbdg">{badge_w}</div>'
+            ic_chip = f'<img src="{html.escape(ic_u)}" style="width:28px;height:28px;object-fit:contain;" alt=""/>' if ic_u else ""
+            if shot_u:
+                win_body = f'<img src="{html.escape(shot_u)}" class="win-shot-img" alt=""/>'
+            else:
+                p_sub = html.escape(_smart_truncate(str(p0.get("subtitle") or sc.display), 72))
+                win_body = f'<div class="win-showcase">{f"<img src={chr(34)}{html.escape(ic_u)}{chr(34)} class={chr(34)}win-ic-lg{chr(34)} alt={chr(34)}{chr(34)}/>" if ic_u else ""}<div class="card-t">{win_title}</div><div class="card-s">{p_sub}</div></div>'
+            body_html = f"""
+              <div class="hook-wrap">
+                <div class="win-card anim-item" id="{sid}-win">
+                  <div class="win-bar"><span class="dot r"></span><span class="dot y"></span><span class="dot g"></span>{ic_chip}<span class="win-title">{win_title}</span></div>
+                  <div class="win-stage">{win_body}</div>
                 </div>
+                {badge_div}
               </div>
             """
 
@@ -232,10 +284,11 @@ def build_concept_html(
                     t_txt = str(it.get("title") or it.get("label") or f"Point {i + 1}")
                     s_txt = str(it.get("subtitle") or it.get("sub") or "")
                     exp_ico = str(it.get("icon") or "")
+                    u_ic_idx = it.get("user_icon_index") if it.get("user_icon_index") is not None else it.get("icon_index")
                 else:
-                    t_txt, s_txt, exp_ico = str(it), "", ""
+                    t_txt, s_txt, exp_ico, u_ic_idx = str(it), "", "", None
                 bg_rgba, col_hex = accents[i % len(accents)]
-                ico_uri = get_icon_uri(_pick_icon_slug(exp_ico, t_txt, s_txt), col_hex)
+                ico_uri = pick_asset_uri(u_ic_idx, icon_uris) or get_icon_uri(_pick_icon_slug(exp_ico, t_txt, s_txt), col_hex)
                 base_t = 0.20 if n_items == 1 else (0.20 + i * (max_rev - 0.20) / (n_items - 1))
                 t_in = round(_snap_to_word(base_t, words), 4)
                 events.append((t_in, "ui_pop" if i % 2 == 0 else "ui_click", 0.46))
@@ -271,11 +324,12 @@ def build_concept_html(
                     t_txt = str(it.get("title") or it.get("label") or f"Étape {i + 1}")
                     s_txt = str(it.get("subtitle") or it.get("sub") or "")
                     exp_ico = str(it.get("icon") or "")
+                    u_ic_idx = it.get("user_icon_index") if it.get("user_icon_index") is not None else it.get("icon_index")
                     frac = max(0.12, min(1.0, _safe_float(it.get("fraction"), 0.3 + i * 0.22) or (0.3 + i * 0.22)))
                 else:
-                    t_txt, s_txt, exp_ico, frac = str(it), "", "", min(1.0, 0.35 + i * 0.2)
+                    t_txt, s_txt, exp_ico, u_ic_idx, frac = str(it), "", "", None, min(1.0, 0.35 + i * 0.2)
                 bg_rgba, col_hex = accents[i % len(accents)]
-                ico_uri = get_icon_uri(_pick_icon_slug(exp_ico, t_txt, s_txt), col_hex)
+                ico_uri = pick_asset_uri(u_ic_idx, icon_uris) or get_icon_uri(_pick_icon_slug(exp_ico, t_txt, s_txt), col_hex)
                 base_t = 0.20 if n_items == 1 else (0.20 + i * (max_rev - 0.20) / (n_items - 1))
                 t_in = round(_snap_to_word(base_t, words), 4)
                 events.append((t_in, "ui_click" if i < n_items - 1 else "ding", 0.46))
@@ -416,7 +470,31 @@ def build_concept_html(
         elif sc.type in ("versus", "limitation"):
             good_lbl = str(sc.data.get("good_label") or "").strip()
             bad_lbl = str(sc.data.get("bad_label") or "").strip()
-            if sc.type == "limitation" and (good_lbl or bad_lbl):
+            struck_lbl = str(sc.data.get("struck_label") or "").strip()
+            lim_title = str(sc.data.get("card_title") or "").strip()
+            if sc.type == "limitation" and (struck_lbl or lim_title) and not (good_lbl or bad_lbl):
+                badge_txt = html.escape(_smart_truncate(struck_lbl or str(sc.data.get("badge_text") or "ATTENTION"), 30))
+                sub_t = html.escape(_smart_truncate(str(sc.data.get("card_sub") or sc.display), 68))
+                ic_lim = pick_asset_uri(sc.data.get("icon_index"), icon_uris) or get_icon_uri("shield", TERRACOTTA_HEX)
+                t_c = round(_snap_to_word(0.24, words), 4)
+                events.extend([(t_c, "ui_pop", 0.48), (round(t_c + 0.12, 4), "glitch", 0.30)])
+                spec["items"] = [
+                    {"el": f"{sid}-att", "t": 0.12, "kind": "pop"},
+                    {"el": f"{sid}-cmpb", "t": t_c, "kind": "shake_card"},
+                ]
+                body_html = f"""
+                  <div class="card-stack cmp-stack">
+                    <div class="pill-badge anim-item" id="{sid}-att">{badge_txt}</div>
+                    <div class="cmp-card anim-item" id="{sid}-cmpb">
+                      {_icon_img_or_glyph(ic_lim, "!", "rgba(200,109,81,0.15)", TERRACOTTA_HEX)}
+                      <div class="card-txt">
+                        <div class="card-t">{html.escape(_smart_truncate(lim_title or sc.kicker, 42))}</div>
+                        <div class="card-s">{sub_t}</div>
+                      </div>
+                    </div>
+                  </div>
+                """
+            elif sc.type == "limitation" and (good_lbl or bad_lbl):
                 badge_txt = html.escape(_smart_truncate(str(sc.data.get("badge_text") or "ATTENTION"), 22).upper())
                 ico_good = get_icon_uri("check", SAGE_HEX)
                 ico_bad = get_icon_uri("shield", TERRACOTTA_HEX)
@@ -495,10 +573,12 @@ def build_concept_html(
                 """
 
         elif sc.type == "big_stat":
-            val_s = html.escape(f"{sc.data.get('stat_prefix', '')}{sc.data.get('stat_value', '100')}{sc.data.get('stat_suffix', '')}")
+            val_s = html.escape(format_stat_value(sc.data, sc.kicker or "0"))
             lbl = html.escape(_smart_truncate(str(sc.data.get("card_label") or sc.kicker or "CHIFFRE CLÉ"), 42))
             foot = html.escape(_smart_truncate(str(sc.data.get("footer_text") or ""), 46))
             badge = html.escape(_smart_truncate(str(sc.data.get("badge_text") or ""), 26))
+            stat_ic = pick_asset_uri(sc.data.get("icon_index"), icon_uris)
+            ic_html = f'<img src="{html.escape(stat_ic)}" style="width:68px;height:68px;object-fit:contain;" alt=""/>' if stat_ic else ""
             t_stat = round(_snap_to_word(0.16, words), 4)
             t_mid = round(_snap_to_word(max(0.8, dur * 0.45), words), 4)
             events.extend([(t_stat, "ding", 0.50), (t_mid, "ui_pop", 0.44)])
@@ -506,6 +586,7 @@ def build_concept_html(
             foot_html = f'<div class="sage-chip">{badge}</div>' if badge else (f'<div class="stat-foot">{foot}</div>' if foot else "")
             body_html = f"""
               <div class="white-panel stat-panel anim-item" id="{sid}-stat">
+                {ic_html}
                 <div class="stat-val">{val_s}</div>
                 <div class="stat-lbl">{lbl}</div>
                 {foot_html}
@@ -515,15 +596,19 @@ def build_concept_html(
         else:  # callout or fallback
             callout_ico_slug = _pick_icon_slug(str(sc.data.get("icon") or ""), storyboard.topic, sc.display)
             c_ico_uri = get_icon_uri(callout_ico_slug, BLUE_HEX)
-            if logo_uri:
+            flow_icons = sc.data.get("flow_icons") if isinstance(sc.data.get("flow_icons"), list) else []
+            c_user_ic = pick_asset_uri(sc.data.get("icon_index") or (flow_icons[0] if flow_icons else None), icon_uris)
+            if c_user_ic:
+                tile_inner = f'<img src="{html.escape(c_user_ic)}" class="tile-logo" alt="" />'
+            elif logo_uri:
                 tile_inner = f'<img src="{html.escape(logo_uri)}" class="tile-logo" alt="" />'
             elif c_ico_uri:
                 tile_inner = f'<div class="tile-tint blue"><img src="{html.escape(c_ico_uri)}" class="tile-ico" alt="" /></div>'
             else:
                 tile_inner = f'<div class="tile-dark">{html.escape((slug or "TECH")[:4].upper())}</div>'
 
-            line1 = str(sc.data.get("line1") or "").strip()
-            line2 = str(sc.data.get("line2") or "").strip()
+            line1 = str(sc.data.get("line1") or sc.data.get("card_title") or sc.data.get("flow_center") or "").strip()
+            line2 = str(sc.data.get("line2") or sc.data.get("flow_result") or sc.data.get("badge_text") or "").strip()
             spec["items"].append({"el": f"{sid}-ctile", "t": 0.08, "kind": "pop"})
             tip_cards: list[str] = []
             if line1 or line2:
@@ -668,7 +753,25 @@ html, body {{
   width: 72px; height: 72px; min-width: 72px; border-radius: 18px;
   display: flex; align-items: center; justify-content: center;
 }}
-.ico-img {{ width: 40px; height: 40px; object-fit: contain; }}
+.ico-img {{ width: 46px; height: 46px; object-fit: contain; }}
+.shot-card {{
+  width: 608px; background: #FFFFFF; border-radius: 22px; padding: 10px;
+  box-shadow: 0 14px 32px rgba(38,28,18,0.12); overflow: hidden;
+}}
+.shot-img {{ width: 100%; height: 310px; object-fit: cover; border-radius: 14px; display: block; }}
+.win-card {{
+  width: 608px; background: #FFFFFF; border-radius: 22px; overflow: hidden;
+  box-shadow: 0 16px 36px rgba(38,28,18,0.14); border: 1.5px solid rgba(38,28,18,0.08);
+}}
+.win-bar {{
+  height: 46px; padding: 0 18px; display: flex; align-items: center; gap: 9px;
+  background: #FAF7F2; border-bottom: 1px solid rgba(38,28,18,0.08);
+}}
+.win-title {{ font-size: 17px; font-weight: 700; color: #3A352E; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }}
+.win-stage {{ width: 608px; height: 344px; overflow: hidden; background: #FFFFFF; display: flex; align-items: center; justify-content: center; }}
+.win-shot-img {{ width: 100%; height: 100%; object-fit: cover; transform: scale(1.05); display: block; }}
+.win-showcase {{ padding: 28px 34px; display: flex; flex-direction: column; align-items: center; gap: 14px; text-align: center; }}
+.win-ic-lg {{ width: 88px; height: 88px; object-fit: contain; }}
 .ico-glyph {{ font-size: 28px; font-weight: 800; }}
 .card-txt {{ flex: 1; display: flex; flex-direction: column; gap: 4px; }}
 .card-t {{ font-size: 24px; font-weight: 800; color: #1A1918; line-height: 1.22; }}

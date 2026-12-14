@@ -17,6 +17,11 @@ from automation.html_utils import (
     _safe_float,
     _smart_truncate,
     _snap_to_word,
+    collect_clean_icon_uris,
+    collect_screenshot_uris,
+    extract_cta_keyword,
+    format_stat_value,
+    pick_asset_uri,
 )
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parent.parent
@@ -78,9 +83,12 @@ def build_news_html(
     img_uris: dict[str, str] = {}
     for sid_k, rgb in media_map.items():
         p = media_dir / f"{sid_k}_doc.jpg"
-        if not p.is_file():
-            Image.fromarray(rgb).save(p, format="JPEG", quality=92)
+        Image.fromarray(rgb).save(p, format="JPEG", quality=92)
         img_uris[sid_k] = _uri(p)
+
+    ctx = storyboard.context_assets or {}
+    screenshot_uris = collect_screenshot_uris(ctx)
+    icon_uris = collect_clean_icon_uris(ctx, media_dir)
 
     font_inter = _uri(REPO_ROOT / "fonts" / "Inter[opsz,wght].ttf")
     font_oswald = _uri(REPO_ROOT / "fonts" / "Oswald[wght].ttf")
@@ -113,7 +121,10 @@ def build_news_html(
 
         if sc.type == "outro":
             default_emp = "abonne-toi." if "abonne-toi" in sc.display.lower() else "abonnez-vous."
-            punch = html.escape(str(sc.data.get("emphasis_word") or default_emp))
+            cta_kw = extract_cta_keyword(sc.data or {}, sc.display)
+            raw_cta = str((sc.data or {}).get("cta") or "").strip()
+            punch = html.escape(str(sc.data.get("emphasis_word") or raw_cta or (cta_kw if cta_kw else default_emp)))
+            lead_out = html.escape(str((sc.data or {}).get("line1") or ("Commente ce mot-clé :" if cta_kw else "Pour ne rien rater chaque jour,")))
             events = [(0.02, "boom", 0.68), (0.30, "shutter", 0.48)]
             scene_events[sid] = events
             spec["items"] = [{"el": f"{sid}-hero", "t": 0.04, "kind": "hero"}]
@@ -123,7 +134,7 @@ def build_news_html(
                   <div class="flare-v"></div>
                   <div class="flare-h"></div>
                   <div class="hero-box anim-item" id="{sid}-hero">
-                    <div class="hero-lead">Pour ne rien rater chaque jour,</div>
+                    <div class="hero-lead">{lead_out}</div>
                     <div class="hero-emp" id="{sid}-emp">{punch}</div>
                     <div class="hero-tail">ACTU TECH • IA &amp; CYBERSÉCURITÉ</div>
                   </div>
@@ -404,20 +415,33 @@ def build_news_html(
             anim_specs.append(spec)
             continue
 
-        if sc.type in ("cards4", "versus", "ranking_bars"):
-            year_tag = str(sc.data.get("year_or_tag") or "2026")
-            headline = " ".join(seg[0] for row in sc.title_lines for seg in row).strip() or sc.kicker or "INFO TECH"
+        if sc.type in ("cards4", "versus", "ranking_bars", "window"):
+            panels = sc.data.get("panels") if isinstance(sc.data.get("panels"), list) and sc.data.get("panels") else None
+            p0 = panels[0] if panels and isinstance(panels[0], dict) else sc.data
+            if not img_uri and p0.get("screenshot_index") is not None:
+                shot_fb = pick_asset_uri(p0.get("screenshot_index"), screenshot_uris)
+                if shot_fb:
+                    img_uri = shot_fb
+            year_tag = str(sc.data.get("year_or_tag") or sc.kicker or "DOSSIER")
+            headline = str(p0.get("title") or "").strip() or " ".join(seg[0] for row in sc.title_lines for seg in row).strip() or sc.kicker or "INFO TECH"
             items = sc.data.get("items") or sc.data.get("rows") or []
-            bullets: list[str] = []
+            bullets: list[tuple[str, str]] = []
             for it in items[:4]:
                 if isinstance(it, dict):
                     t_b = str(it.get("title") or it.get("label") or "").strip()
                     s_b = str(it.get("subtitle") or it.get("sub") or "").strip()
-                    bullets.append(f"{t_b} — {s_b}" if (t_b and s_b) else (t_b or s_b))
+                    u_ic_idx = it.get("user_icon_index") if it.get("user_icon_index") is not None else it.get("icon_index")
+                    ic_u = pick_asset_uri(u_ic_idx, icon_uris)
+                    bullets.append((f"{t_b} — {s_b}" if (t_b and s_b) else (t_b or s_b), ic_u))
                 else:
-                    bullets.append(str(it))
+                    bullets.append((str(it), ""))
+            if not bullets and panels:
+                for pn in panels[:2]:
+                    if isinstance(pn, dict) and pn.get("title"):
+                        ic_u = pick_asset_uri(pn.get("icon_index"), icon_uris)
+                        bullets.append((f"{pn.get('title')} ({pn.get('badge_text') or pn.get('subtitle') or 'gratuit'})", ic_u))
             if not bullets:
-                bullets = [sc.display]
+                bullets = [(sc.display, pick_asset_uri(sc.data.get("icon_index"), icon_uris))]
 
             t_shutter = round(_snap_to_word(0.24, words), 4)
             t_mid = round(_snap_to_word(min(dur - 1.1, max(1.4, dur * 0.48)), words), 4)
@@ -427,10 +451,11 @@ def build_news_html(
             spec["bar"] = f"{sid}-bar"
             spec["items"].append({"el": f"{sid}-news", "t": 0.14, "kind": "paper"})
             b_html = []
-            for bi, bln in enumerate(bullets[:4]):
+            for bi, (bln, ic_u) in enumerate(bullets[:4]):
                 bt = round(_snap_to_word(0.32 + bi * 0.36, words), 4)
                 spec["items"].append({"el": f"{sid}-nb{bi}", "t": bt, "kind": "row"})
-                b_html.append(f'<div class="news-bullet anim-item" id="{sid}-nb{bi}">• {html.escape(_smart_truncate(bln, 64))}</div>')
+                ic_tag = f'<img src="{html.escape(ic_u)}" style="width:24px;height:24px;object-fit:contain;vertical-align:middle;margin-right:8px;" alt=""/>' if ic_u else "• "
+                b_html.append(f'<div class="news-bullet anim-item" id="{sid}-nb{bi}">{ic_tag}{html.escape(_smart_truncate(bln, 64))}</div>')
             photo_div = (
                 f'<img src="{html.escape(img_uri)}" class="news-photo" alt="" />'
                 if img_uri
@@ -457,9 +482,9 @@ def build_news_html(
 
         # big_stat or fallback -> Walnut spotlight + stat/year + Polaroid
         val_txt = (
-            f"{sc.data.get('stat_prefix', '')}{sc.data.get('stat_value', '')}{sc.data.get('stat_suffix', '')}".strip()
+            format_stat_value(sc.data, "").strip()
             or str(sc.data.get("year_or_tag") or "")
-            or (" ".join(seg[0] for row in sc.title_lines for seg in row).strip() or "2026")
+            or (" ".join(seg[0] for row in sc.title_lines for seg in row).strip() or sc.kicker or "INFO")
         )
         cap_txt = str(sc.data.get("card_label") or sc.data.get("footer_text") or sc.kicker or storyboard.topic)
         rot_cls = "rot-l" if idx % 2 == 0 else "rot-r"

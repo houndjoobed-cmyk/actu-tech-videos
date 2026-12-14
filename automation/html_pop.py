@@ -7,7 +7,16 @@ import json
 import pathlib
 from typing import Any
 
-from automation.html_utils import _safe_float, _smart_truncate, _snap_to_word
+from automation.html_utils import (
+    _safe_float,
+    _smart_truncate,
+    _snap_to_word,
+    collect_clean_icon_uris,
+    collect_screenshot_uris,
+    extract_cta_keyword,
+    format_stat_value,
+    pick_asset_uri,
+)
 from automation.schema import SceneSpec, VideoStoryboard
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parent.parent
@@ -83,15 +92,12 @@ def build_pop_html(
     if not gsap_uri:
         raise FileNotFoundError("assets/vendor/gsap.min.js introuvable pour le rendu Pop.")
 
+    media_dir = work_dir / "media"
+    media_dir.mkdir(parents=True, exist_ok=True)
     ctx = storyboard.context_assets or {}
-    ss_list = [
-        _uri(pathlib.Path(str(it.get("path"))))
-        for it in (ctx.get("user_screenshots") or [])
-        if isinstance(it, dict) and it.get("path")
-    ]
-    ss_list = [u for u in ss_list if u]
-    user_media = str(ctx.get("user_media_path") or "").strip()
-    user_media_uri = _uri(pathlib.Path(user_media)) if user_media else (ss_list[0] if ss_list else "")
+    screenshot_uris = collect_screenshot_uris(ctx)
+    icon_uris = collect_clean_icon_uris(ctx, media_dir)
+    user_media_uri = screenshot_uris[0] if screenshot_uris else ""
 
     scene_divs: list[str] = []
     scene_events: dict[str, list[tuple[float, str, float]]] = {}
@@ -123,9 +129,10 @@ def build_pop_html(
         m_lbl = str(d.get("mascot_label") or "IA")
 
         if st == "outro":
-            l1 = html.escape(str(d.get("line1") or "ACTU TECH"))
-            l2 = html.escape(str(d.get("line2") or "IA & CYBER"))
-            cta = html.escape(str(d.get("cta") or "ABONNE-TOI"))
+            cta_kw = extract_cta_keyword(d, sc.display)
+            l1 = html.escape(str(d.get("line1") or sc.kicker or brand.get("brand_name", "ACTU TECH").split("/")[0].strip().upper()))
+            l2 = html.escape(str(d.get("line2") or d.get("dm1") or "ABONNE-TOI"))
+            cta = html.escape(str(d.get("cta") or (f"Commente {cta_kw}" if cta_kw else "ABONNE-TOI")))
             scene_divs.append(f"""
   <section class="scene scene-red" id="scene-{sid}">
     <div style="margin-top:210px; text-align:center;">
@@ -145,12 +152,15 @@ def build_pop_html(
 
         body_html = ""
         if st == "hook":
-            badge = html.escape(str(d.get("badge_text") or "A SAVOIR !")[:18])
-            media_box = (
-                f'<div class="pop-card" style="padding:10px; background:#FFF; margin-top:22px;"><img src="{html.escape(user_media_uri)}" style="width:100%; max-height:280px; object-fit:cover; border-radius:10px;" alt=""/></div>'
-                if user_media_uri
-                else f'<div class="pop-card" style="background:#FFD43B; margin-top:24px; padding:26px; text-align:center; font-size:28px; font-weight:900;">⚡ {html.escape(_smart_truncate(storyboard.topic, 42))}</div>'
-            )
+            badge = html.escape(str(d.get("badge_text") or sc.kicker or "À SAVOIR !")[:20])
+            hook_shot = pick_asset_uri(d.get("screenshot_index"), screenshot_uris, fallback=user_media_uri)
+            hook_ic = pick_asset_uri(d.get("left_icon_index") or d.get("icon_index"), icon_uris)
+            if hook_shot:
+                media_box = f'<div class="pop-card" style="padding:10px; background:#FFF; margin-top:22px;"><img src="{html.escape(hook_shot)}" style="width:100%; max-height:300px; object-fit:cover; border-radius:10px;" alt=""/></div>'
+            elif hook_ic:
+                media_box = f'<div class="pop-card" style="background:#FFD43B; margin-top:24px; padding:24px; display:flex; align-items:center; justify-content:center; gap:18px;"><img src="{html.escape(hook_ic)}" style="width:82px;height:82px;object-fit:contain;" alt=""/><span style="font-size:26px; font-weight:900;">{html.escape(_smart_truncate(str(d.get("hook_question") or storyboard.topic), 36))}</span></div>'
+            else:
+                media_box = f'<div class="pop-card" style="background:#FFD43B; margin-top:24px; padding:26px; text-align:center; font-size:28px; font-weight:900;">⚡ {html.escape(_smart_truncate(str(d.get("hook_question") or storyboard.topic), 42))}</div>'
             body_html = f"""
       <div style="display:flex; justify-content:space-between; align-items:center; margin-top:16px;">
         <div class="pop-badge" style="background:#FF6B6B; color:#FFF;">{badge}</div>
@@ -159,69 +169,107 @@ def build_pop_html(
       {media_box}"""
             evs.append((0.18, "ui_pop", 0.46))
 
-        elif st == "big_stat":
-            val = html.escape(f"{d.get('stat_prefix','')}{d.get('stat_value','90')}{d.get('stat_suffix',' %')}")
-            lbl = html.escape(str(d.get("card_label") or "IMPACT MESURÉ")[:28])
+        elif st == "window" or (d.get("screenshot_index") is not None and screenshot_uris):
+            panels = d.get("panels") if isinstance(d.get("panels"), list) and d.get("panels") else None
+            p0 = panels[0] if panels and isinstance(panels[0], dict) else d
+            shot_u = pick_asset_uri(p0.get("screenshot_index"), screenshot_uris)
+            ic_u = pick_asset_uri(p0.get("icon_index"), icon_uris)
+            win_t = html.escape(_smart_truncate(str(p0.get("title") or d.get("window_title") or sc.kicker or storyboard.topic), 32))
+            badge_w = html.escape(_smart_truncate(str(p0.get("badge_text") or d.get("badge_text") or ""), 28))
+            ic_chip = f'<img src="{html.escape(ic_u)}" style="width:42px;height:42px;object-fit:contain;" alt=""/>' if ic_u else ""
+            if shot_u:
+                inner_w = f'<img src="{html.escape(shot_u)}" style="width:100%; height:340px; object-fit:cover; border-radius:10px; display:block; transform:scale(1.04);" alt=""/>'
+            else:
+                p_sub = html.escape(_smart_truncate(str(p0.get("subtitle") or sc.display), 64))
+                inner_w = f'<div style="padding:30px 20px; display:flex; align-items:center; gap:20px; background:#FFF3BF; border-radius:10px;">{f"<img src={chr(34)}{html.escape(ic_u)}{chr(34)} style={chr(34)}width:92px;height:92px;object-fit:contain;{chr(34)} alt={chr(34)}{chr(34)}/>" if ic_u else ""}<div><div style="font-size:28px;font-weight:900;">{win_t}</div><div style="font-size:19px;font-weight:700;margin-top:8px;">{p_sub}</div></div></div>'
             body_html = f"""
-      <div class="pop-card" id="{sid}-c0" style="background:#FFD43B; margin-top:24px; padding:34px 26px; text-align:center;">
-        <div style="font-size:88px; font-weight:900; line-height:1;">{val}</div>
+      <div class="pop-card" id="{sid}-c0" style="background:#FFF; margin-top:20px; padding:12px;">
+        <div style="display:flex; align-items:center; gap:10px; padding:4px 8px 10px;">{ic_chip}<span style="font-size:22px; font-weight:900;">{win_t}</span></div>
+        <div style="overflow:hidden; border-radius:10px;">{inner_w}</div>
+      </div>
+      {f'<div style="margin-top:18px; text-align:center;"><span class="pop-badge" style="background:#51CF66; color:#181818; font-size:22px;">{badge_w}</span></div>' if badge_w else ''}"""
+            evs.append((0.24, "ui_pop", 0.46))
+
+        elif st == "big_stat":
+            val = html.escape(format_stat_value(d, sc.kicker or "0"))
+            lbl = html.escape(str(d.get("card_label") or sc.kicker or "IMPACT MESURÉ")[:32])
+            stat_ic = pick_asset_uri(d.get("icon_index"), icon_uris)
+            body_html = f"""
+      <div class="pop-card" id="{sid}-c0" style="background:#FFD43B; margin-top:24px; padding:30px 26px; text-align:center;">
+        {f'<div style="margin-bottom:10px;"><img src="{html.escape(stat_ic)}" style="width:74px;height:74px;object-fit:contain;" alt=""/></div>' if stat_ic else ''}
+        <div style="font-size:82px; font-weight:900; line-height:1;">{val}</div>
         <div style="font-size:24px; font-weight:900; margin-top:14px;">{lbl}</div>
       </div>"""
             evs.append((0.30, "ding", 0.50))
 
         elif st == "versus":
-            lt = html.escape(str(d.get("left_title") or "Avant")[:16])
-            lv = html.escape(f"{d.get('left_value','10')} {d.get('left_unit','')}"[:12])
-            rt = html.escape(str(d.get("right_title") or "Après")[:16])
-            rv = html.escape(f"{d.get('right_value','90')} {d.get('right_unit','')}"[:12])
+            lt = html.escape(str(d.get("left_title") or "Avant")[:18])
+            lv = html.escape(f"{d.get('left_value','')}{d.get('left_unit','')}"[:14])
+            rt = html.escape(str(d.get("right_title") or "Après")[:18])
+            rv = html.escape(f"{d.get('right_value','')}{d.get('right_unit','')}"[:14])
             body_html = f"""
       <div style="display:flex; gap:16px; margin-top:26px; align-items:stretch;">
         <div class="pop-card" id="{sid}-c0" style="flex:1; background:#FFF; padding:26px 18px; text-align:center;">
-          <div style="font-size:20px; font-weight:800;">{lt}</div><div style="font-size:46px; font-weight:900; color:#FF6B6B; margin-top:12px;">{lv}</div>
+          <div style="font-size:20px; font-weight:800;">{lt}</div><div style="font-size:44px; font-weight:900; color:#FF6B6B; margin-top:12px;">{lv}</div>
         </div>
         <div class="pop-vs">VS</div>
         <div class="pop-card" id="{sid}-c1" style="flex:1; background:#51CF66; padding:26px 18px; text-align:center;">
-          <div style="font-size:20px; font-weight:800;">{rt}</div><div style="font-size:46px; font-weight:900; margin-top:12px;">{rv}</div>
+          <div style="font-size:20px; font-weight:800;">{rt}</div><div style="font-size:44px; font-weight:900; margin-top:12px;">{rv}</div>
         </div>
       </div>"""
             evs.extend([(0.24, "ui_pop", 0.44), (0.65, "ui_pop", 0.44)])
 
         elif st in ("checklist", "limitation"):
-            rows = d.get("rows") or [d.get("good_label") or "Avantage concret", d.get("bad_label") or "Limite à connaître", "Bonne pratique"]
+            rows = d.get("rows") or d.get("pills") or [
+                r for r in (d.get("struck_label"), d.get("card_title"), d.get("card_sub"), d.get("good_label"), d.get("bad_label")) if r
+            ] or [sc.display]
             r_html = "".join(
-                f'<div class="pop-row" id="{sid}-c{i}"><span>{"⚠️" if st=="limitation" and i==1 else "✅"}</span><span>{html.escape(_smart_truncate(str(r), 48))}</span></div>'
-                for i, r in enumerate(rows[:3])
+                f'<div class="pop-row" id="{sid}-c{i}"><span>{"⚠️" if st=="limitation" and i==0 else "✅"}</span><span>{html.escape(_smart_truncate(str(r), 48))}</span></div>'
+                for i, r in enumerate(rows[:4])
             )
             bg_c = "#FFA94D" if st == "limitation" else "#51CF66"
             body_html = f'<div class="pop-card" style="background:{bg_c}; margin-top:22px; padding:22px; display:flex; flex-direction:column; gap:14px;">{r_html}</div>'
             evs.append((0.30, "ui_click", 0.42))
 
         elif st in ("ranking_bars", "levels"):
-            items = d.get("rows") or d.get("items") or [{"label": "Option A", "fraction": 0.9}, {"label": "Option B", "fraction": 0.55}]
+            items = d.get("rows") or d.get("items") or [{"label": sc.kicker or "Étape 1", "fraction": 0.9}, {"label": "Étape 2", "fraction": 0.65}]
             bars_html = ""
             cols_l = ["#51CF66", "#FFD43B", "#74C0FC", "#FF6B6B"]
             for i, it in enumerate(items[:4]):
-                lbl = html.escape(str(it.get("label") or f"Niveau {i+1}")[:22])
+                lbl = html.escape(str(it.get("label") or it.get("title") or f"Niveau {i+1}")[:22])
                 pct = int(max(15, min(100, (_safe_float(it.get("fraction"), 0.7) or 0.7) * 100)))
                 bars_html += f'<div class="pop-card" id="{sid}-c{i}" style="background:#FFF; padding:14px 18px;"><div style="font-size:19px; font-weight:800; margin-bottom:8px;">{lbl}</div><div style="height:18px; background:#E9ECEF; border:3px solid #181818; border-radius:8px; overflow:hidden;"><div style="width:{pct}%; height:100%; background:{cols_l[i%4]};"></div></div></div>'
             body_html = f'<div style="display:flex; flex-direction:column; gap:14px; margin-top:20px;">{bars_html}</div>'
             evs.append((0.28, "ui_pop", 0.42))
 
         else:
-            # cards4 / callout
-            items = d.get("items") or [
-                {"title": str(d.get("line1") or "Point clé n°1"), "color": "yellow"},
-                {"title": str(d.get("line2") or "Point clé n°2"), "color": "green"},
-            ]
+            # cards4 / callout (use user icons if present; fallback neutral)
+            flow_indices = d.get("flow_icons") if isinstance(d.get("flow_icons"), list) else []
+            items = d.get("items")
+            if not items and flow_indices:
+                items = [{"title": str(d.get("flow_left_label") or "Tes outils"), "user_icon_index": flow_indices[0], "color": "yellow"}, {"title": str(d.get("flow_result") or d.get("badge_text") or sc.kicker or "Résultat"), "color": "green"}]
+            if not items:
+                cand = [{"title": str(x), "color": c} for x, c in ((d.get("line1"), "yellow"), (d.get("line2"), "green"), (d.get("flow_center"), "blue"), (d.get("flow_result"), "green")) if x]
+                items = cand or [{"title": sc.kicker or storyboard.topic, "color": "yellow"}]
             c_html = ""
+            pop_pal = ["#FFD43B", "#51CF66", "#74C0FC", "#FFA94D"]
             for i, it in enumerate(items[:4]):
                 if isinstance(it, dict):
                     t = html.escape(_smart_truncate(str(it.get("title") or it.get("label") or "Info"), 28))
-                    s_sub = html.escape(_smart_truncate(str(it.get("subtitle") or ""), 44))
-                    bg = _POP_COLORS.get(str(it.get("color") or "yellow"), "#FFD43B")
+                    s_sub = html.escape(_smart_truncate(str(it.get("subtitle") or it.get("sub") or ""), 44))
+                    bg = _POP_COLORS.get(str(it.get("color") or ""), pop_pal[i % len(pop_pal)])
+                    u_ic_idx = it.get("user_icon_index") if it.get("user_icon_index") is not None else it.get("icon_index")
+                    if u_ic_idx is None and i == 0 and d.get("icon_index") is not None:
+                        u_ic_idx = d.get("icon_index")
+                    ic_u = pick_asset_uri(u_ic_idx, icon_uris)
                 else:
-                    t, s_sub, bg = html.escape(str(it)[:28]), "", "#FFD43B"
-                c_html += f'<div class="pop-card" id="{sid}-c{i}" style="background:{bg}; padding:16px 20px;"><div style="font-size:22px; font-weight:900;">{t}</div>{f"<div style=margin-top:4px;font-size:17px;font-weight:700;>{s_sub}</div>" if s_sub else ""}</div>'
+                    t, s_sub, bg, ic_u = html.escape(str(it)[:28]), "", pop_pal[i % len(pop_pal)], ""
+                ic_tag = f'<img src="{html.escape(ic_u)}" style="width:50px;height:50px;object-fit:contain;flex-shrink:0;" alt=""/>' if ic_u else ""
+                c_html += (
+                    f'<div class="pop-card" id="{sid}-c{i}" style="background:{bg}; padding:14px 18px; display:flex; align-items:center; gap:14px;">'
+                    f'{ic_tag}<div style="min-width:0;"><div style="font-size:22px; font-weight:900;">{t}</div>'
+                    f'{f"<div style=margin-top:4px;font-size:17px;font-weight:700;>{s_sub}</div>" if s_sub else ""}</div></div>'
+                )
             body_html = f'<div style="display:flex; flex-direction:column; gap:14px; margin-top:20px;">{c_html}</div>'
             evs.append((0.26, "ui_pop", 0.42))
 

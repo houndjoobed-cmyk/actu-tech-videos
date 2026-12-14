@@ -331,8 +331,10 @@ def audit_storyboard_rules(storyboard: VideoStoryboard, brand: dict[str, Any]) -
             if ("QUATRE" in title_str.upper() or re.search(r"\b4\b", title_str)) and len(items) < 4:
                 warnings.append(f"{sc.id}: titre mentionne 4 faits mais items={len(items)}")
 
-    # 7. Outro tone alignment (tu vs vous) only on standardized brand-outro formats
-    if storyboard.mode in ("news", "concept", "pop"):
+    # 7. Outro tone alignment (tu vs vous) only when not overriding a custom user script/PDF
+    ctx_meta = storyboard.context_assets or {}
+    has_custom_script = bool(str(ctx_meta.get("user_script") or "").strip() or ctx_meta.get("user_pdfs"))
+    if storyboard.mode in ("news", "concept", "pop") and not has_custom_script:
         outro = storyboard.scenes[-1]
         outro_is_formal = "abonnez-vous" in outro.display.lower()
         if outro_is_formal != use_formal:
