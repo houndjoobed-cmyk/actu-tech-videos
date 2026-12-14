@@ -842,18 +842,18 @@
       "mode": "chibi",
       "topic": "Remplacer la suite Adobe gratuitement",
       "title": "Remplacer la suite Adobe gratuitement ! #Shorts",
-      "version": 1,
+      "version": 2,
       "status": "pending_approval",
       "created_at": "2026-12-14T21:34:34.767242+00:00",
-      "updated_at": "2026-12-14T21:36:11.252576+00:00",
+      "updated_at": "2026-12-14T21:41:54.011330+00:00",
       "stats": {
-        "duration_sec": 28.3,
-        "size_mb": 3.34,
-        "frames": 849,
-        "elapsed_sec": 64.2,
+        "duration_sec": 29.83,
+        "size_mb": 3.49,
+        "frames": 895,
+        "elapsed_sec": 40.9,
         "tts_engine": "edge-tts (fr-FR-RemyMultilingualNeural)",
         "render_engine": "html-gsap-chibi",
-        "qa_sheet_path": "/home/circleci/project/output/qa_sheet.jpg"
+        "qa_sheet_path": "output/qa_sheet.jpg"
       },
       "qa": {
         "passed": true,
@@ -862,11 +862,11 @@
         "auto_fixed": [],
         "blocking": [],
         "warnings": [
-          "La planche respecte parfaitement la charte graphique et le manifeste.",
-          "Les scènes 'window' (s04, s05) affichent correctement le second outil mentionné dans le script, ce qui est conforme aux conventions de capture fixe."
+          "La cohérence visuelle entre les scènes s01-s08 respecte parfaitement la charte graphique de la série Chibi."
         ],
         "mean_volume_db": -17.3
-      }
+      },
+      "last_feedback": "Tu n’as pas utilisé les capture et les icône."
     }
   ]
 }
