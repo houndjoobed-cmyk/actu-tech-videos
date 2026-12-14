@@ -790,16 +790,16 @@
       "mode": "concept",
       "topic": "C'est quoi le RAG pour connecter une IA à tes documents",
       "title": "C'est quoi le RAG pour connecter l'IA à tes documents ? #Shorts",
-      "version": 2,
+      "version": 3,
       "status": "pending_approval",
       "created_at": "2026-12-14T17:00:00.000000+00:00",
-      "updated_at": "2026-12-14T17:22:44.354864+00:00",
+      "updated_at": "2026-12-14T17:31:25.858954+00:00",
       "topic_id": "rag-ai",
       "stats": {
         "duration_sec": 30.07,
-        "size_mb": 1.93,
+        "size_mb": 1.92,
         "frames": 902,
-        "elapsed_sec": 49.3,
+        "elapsed_sec": 50.2,
         "tts_engine": "edge-tts (fr-FR-RemyMultilingualNeural)",
         "render_engine": "html-gsap-concept",
         "qa_sheet_path": "output/qa_sheet.jpg"
@@ -808,11 +808,11 @@
         "passed": true,
         "score": 10,
         "auto_retried": false,
-        "auto_fixed": [],
-        "blocking": [],
-        "warnings": [
-          "Tous les éléments visuels, typographies et textes respectent scrupuleusement la charte graphique Actu Tech."
+        "auto_fixed": [
+          "s04: search_query anglais/vide '' → 'POURQUOI ÇA MARCHE'"
         ],
+        "blocking": [],
+        "warnings": [],
         "mean_volume_db": -17.3
       },
       "publish_results": {
@@ -835,7 +835,7 @@
           "id": "v_inbox_file~v2.7719207133002319894"
         }
       },
-      "last_feedback": "Pour TikTok n’as pas été envoyé."
+      "last_feedback": "Tu as parlé de Claude et de chatgpt mais c’est seulement le logo de Claude que j’ai vu sur la première scène. S"
     }
   ]
 }
