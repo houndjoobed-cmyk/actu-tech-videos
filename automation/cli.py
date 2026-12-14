@@ -575,6 +575,7 @@ def cmd_generate(args: argparse.Namespace) -> None:
             download_file(vfid, vp)
             transcribed = transcribe_telegram_voice(vp)
             if transcribed:
+                print(f"[cli] Voice #{idx} transcript: {transcribed[:300]}", flush=True)
                 voice_notes.append(transcribed)
         if voice_notes:
             joined_voice = "\n".join(voice_notes)
@@ -759,6 +760,9 @@ def cmd_revise(args: argparse.Namespace) -> None:
         rev_brief: dict[str, Any] = _fetch_worker_brief(rev_brief_id) if rev_brief_id else {}
 
         feedback_text = str(rev_brief.get("feedback_text") or args.feedback_text or "").strip()
+        worker_transcripts = [
+            str(t).strip() for t in (rev_brief.get("voice_transcripts") or []) if str(t).strip()
+        ]
 
         voice_fids: list[str] = list(rev_brief.get("voice_file_ids") or [])
         single_voice = str(getattr(args, "voice_file_id", "") or "").strip()
@@ -766,10 +770,11 @@ def cmd_revise(args: argparse.Namespace) -> None:
             voice_fids.append(single_voice)
 
         voice_paths: list[pathlib.Path] = []
-        for idx, vfid in enumerate(voice_fids[:6], 1):
-            vp = WORK_DIR / f"feedback_voice_{idx:02d}.ogg"
-            download_file(vfid, vp)
-            voice_paths.append(vp)
+        if len(worker_transcripts) < len(voice_fids):
+            for idx, vfid in enumerate(voice_fids[:6], 1):
+                vp = WORK_DIR / f"feedback_voice_{idx:02d}.ogg"
+                download_file(vfid, vp)
+                voice_paths.append(vp)
 
         feedback_images: list[dict[str, Any]] = []
         raw_fb_imgs = list(rev_brief.get("feedback_images") or [])
@@ -799,8 +804,10 @@ def cmd_revise(args: argparse.Namespace) -> None:
             brand=brand,
             voice_audio_path=voice_paths[0] if voice_paths else None,
             voice_audio_paths=voice_paths,
+            pre_transcribed_voices=worker_transcripts,
             feedback_images=feedback_images,
         )
+        print(f"[cli] Effective revision feedback: {effective_feedback[:500]}", flush=True)
         reporter.update("storyboard", "done", f"v{updated_sb.version} prête ({len(updated_sb.scenes)} scènes)")
 
         updated_sb, stats, qa_summary = _render_with_qa_loop(

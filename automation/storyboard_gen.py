@@ -1083,6 +1083,7 @@ def revise_storyboard(
     brand: dict[str, Any],
     voice_audio_path: pathlib.Path | None = None,
     voice_audio_paths: list[pathlib.Path] | None = None,
+    pre_transcribed_voices: list[str] | None = None,
     feedback_images: list[dict[str, Any]] | None = None,
     qa_mode: bool = False,
 ) -> tuple[VideoStoryboard, str]:
@@ -1099,12 +1100,24 @@ def revise_storyboard(
                 seen_voice_keys.add(key)
                 all_voice_paths.append(candidate)
 
+    clean_pre = [str(t).strip() for t in (pre_transcribed_voices or []) if str(t).strip()]
     voice_notes: list[str] = []
-    for idx, vp in enumerate(all_voice_paths, 1):
-        transcribed = transcribe_telegram_voice(vp)
-        if transcribed:
-            prefix = f"[Note vocale #{idx}] :" if len(all_voice_paths) > 1 else "[Note vocale] :"
+    if clean_pre:
+        for idx, transcribed in enumerate(clean_pre, 1):
+            prefix = f"[Note vocale #{idx}] :" if len(clean_pre) > 1 or len(all_voice_paths) > 1 else "[Note vocale] :"
             voice_notes.append(f"{prefix} {transcribed}")
+        # Transcribe any extra audio files beyond Worker-verified transcripts
+        for idx in range(len(clean_pre), len(all_voice_paths)):
+            transcribed = transcribe_telegram_voice(all_voice_paths[idx])
+            if transcribed:
+                voice_notes.append(f"[Note vocale #{idx + 1}] : {transcribed}")
+    else:
+        for idx, vp in enumerate(all_voice_paths, 1):
+            transcribed = transcribe_telegram_voice(vp)
+            if transcribed:
+                prefix = f"[Note vocale #{idx}] :" if len(all_voice_paths) > 1 else "[Note vocale] :"
+                voice_notes.append(f"{prefix} {transcribed}")
+
     if voice_notes:
         joined_voices = "\n".join(voice_notes)
         effective_feedback = (
@@ -1173,10 +1186,11 @@ STORYBOARD ACTUEL (JSON) :
 
 CONSIGNES :
 1. Applique EXACTEMENT les corrections demandées (raccourcir un label, fixer un tableau/barre/badge/texte montré sur la capture d'erreur, passer une requête en français, corriger les index CAPTURE # / ICÔNE #, supprimer toute donnée hors-sujet, etc.).
-2. Conserve les autres scènes intactes pour ne pas casser ce qui fonctionne déjà.
-3. Garde la dernière scène de type `outro` et un total de 6 à 14 scènes numérotées séquentiellement (`s01`, `s02`, ...).
-4. Garde `version` à {target_version}.
-5. Retourne UNIQUEMENT le JSON complet mis à jour.
+2. CONSERVE LE MÊME NOMBRE DE SCÈNES ({len(storyboard.scenes)}) et le MÊME SUJET/SCRIPT d'origine (« {storyboard.topic} »). NE CRÉE JAMAIS une nouvelle vidéo méta qui parle de la correction elle-même !
+3. Conserve les autres scènes intactes pour ne pas casser ce qui fonctionne déjà, et préserve tous les `screenshot_index`, `icon_index`, `left_icon_index`, `right_icon_indices`, `flow_icons` et médias d'origine sur toutes les scènes non visées par la correction.
+4. Garde la dernière scène de type `outro` et les scènes numérotées séquentiellement (`s01`, `s02`, ...).
+5. Garde `version` à {target_version}.
+6. Retourne UNIQUEMENT le JSON complet mis à jour.
 """
 
     updated = _generate_json_with_retry(

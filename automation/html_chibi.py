@@ -400,7 +400,8 @@ def build_chibi_html(
 
             old_num = _parse_int_opt(d.get("old_value"))
             new_num = _parse_int_opt(d.get("new_value"))
-            val_suffix = html.escape(str(d.get("value_suffix") or "")[:14])
+            val_suffix_raw = str(d.get("value_suffix") or "")[:14].replace(" ", "\u00a0")
+            val_suffix = html.escape(val_suffix_raw)
             cnt_lbl = html.escape(str(d.get("counter_label") or ("ÉCONOMIE PAR MOIS" if old_num is not None else "SYNTHÈSE"))[:28].upper())
             b_tag = html.escape(str(d.get("brand_tag") or f"{brand.get('brand_name', 'Actu Tech').split('/')[0].strip()} • Gratuit")[:26])
             left_sub_html = f'<div style="text-align:center; font-size:16px; color:#78766F; margin-top:4px;">{left_sub}</div>' if left_sub else ""
@@ -411,16 +412,17 @@ def build_chibi_html(
 
             counter_top = 562 if pose else 622
             if old_num is not None and new_num is not None:
+                old_disp = f"{old_num:,}".replace(",", "\u00a0") + val_suffix
                 bottom_card_html = f"""
-    <div class="white-card" id="{sid}-counter-card" style="position:absolute; top:{counter_top}px; left:68px; width:584px; padding:20px 26px; display:flex; align-items:center; justify-content:space-between;">
-      <div>
+    <div class="white-card" id="{sid}-counter-card" style="position:absolute; top:{counter_top}px; left:68px; width:584px; padding:18px 22px; display:flex; align-items:center; justify-content:space-between; gap:14px;">
+      <div style="min-width:0; flex:1;">
         <div style="font-size:14px; font-weight:700; color:#8C8980; letter-spacing:0.06em;">{cnt_lbl}</div>
-        <div style="display:flex; align-items:baseline; gap:14px; margin-top:6px;">
-          <span id="{sid}-old-wrap" style="font-size:25px; font-weight:700; color:#9CA3AF; position:relative; opacity:0;">{old_num:,}{val_suffix}<span id="{sid}-strike" style="position:absolute; left:-4px; right:-4px; top:52%; height:3.5px; background:#EF4444; transform:scaleX(0); transform-origin:left;"></span></span>
-          <span id="{sid}-live-tok" style="font-size:44px; font-weight:900; color:#DC2626; font-variant-numeric:tabular-nums;">{old_num:,}{val_suffix}</span>
+        <div style="display:flex; align-items:baseline; gap:12px; margin-top:6px; flex-wrap:nowrap;">
+          <span id="{sid}-old-wrap" style="display:inline-block; white-space:nowrap; font-size:21px; font-weight:700; color:#9CA3AF; position:relative; opacity:0; line-height:1.15;">{old_disp}<span id="{sid}-strike" style="position:absolute; left:-3px; right:-3px; top:50%; height:3px; background:#EF4444; transform:scaleX(0); transform-origin:left;"></span></span>
+          <span id="{sid}-live-tok" style="display:inline-block; white-space:nowrap; font-size:34px; font-weight:900; color:#DC2626; font-variant-numeric:tabular-nums; line-height:1.1;">{old_disp}</span>
         </div>
       </div>
-      <div class="tilt-badge-black">{b_tag}</div>
+      <div class="tilt-badge-black" style="white-space:nowrap; flex-shrink:0; font-size:17px; padding:7px 14px;">{b_tag}</div>
     </div>"""
                 counter_js = f"""
     master.fromTo('#{sid}-counter-card', {{ y: 30, opacity: 0 }}, {{ y: 0, opacity: 1, duration: 0.32, ease: 'back.out(1.4)' }}, s + 0.90);
@@ -432,7 +434,7 @@ def build_chibi_html(
         const val = {old_num} - ({old_num} - {new_num}) * (1 - Math.pow(1 - cp, 2.5));
         const el = document.getElementById('{sid}-live-tok');
         if (el) {{
-          el.textContent = fmtFrInt(val) + {json.dumps(val_suffix, ensure_ascii=False)};
+          el.textContent = fmtFrInt(val) + {json.dumps(val_suffix_raw, ensure_ascii=False)};
           el.style.color = (cp >= 0.98) ? '#16A34A' : (cp > 0.05 ? '#EA580C' : '#DC2626');
         }}
       }}
@@ -1330,7 +1332,7 @@ def build_chibi_html(
   .sub-word .w-txt {{ position: relative; z-index: 2; }}
   .sub-word.spoken {{ color: #161615; }}
   .sub-word.pill-on {{ color: #FFFFFF !important; }}
-  .pill-bg {{ position: absolute; inset: -2px -10px -4px -10px; background: #5959D4; border-radius: 12px; box-shadow: 0 5px 0 #3D3CA6; z-index: 1; opacity: 0; transform: rotate(-2.1deg) scale(0.45); }}
+  .pill-bg {{ position: absolute; inset: -2px -10px -4px -10px; background: #5959D4; border-radius: 12px; box-shadow: 0 5px 0 #3D3CA6; z-index: 1; opacity: 0; transform: rotate(-2.1deg) scale(0.86); }}
   #chibi-stage {{ position: absolute; left: 0; bottom: 0; width: 720px; height: 480px; z-index: 25; pointer-events: none; transform: translateY(500px); }}
   #lavender-box {{ position: absolute; left: 68px; bottom: 0; width: 584px; height: 225px; background: #B5B8C1; border-radius: 6px 6px 0 0; }}
   #chibi-breathe-wrap {{ position: absolute; inset: 0; transform-origin: 50% 100%; }}
@@ -1397,7 +1399,7 @@ def build_chibi_html(
 
   BEATS.forEach(bt => bt.units.forEach(u => {{
     if (u.pill) {{
-      master.fromTo('#' + u.id + '-bg', {{ opacity: 0, scale: 0.38, rotation: -6 }}, {{ opacity: 1, scale: 1.0, rotation: -2.1, duration: 0.22, ease: 'back.out(2.5)' }}, u.a);
+      master.fromTo('#' + u.id + '-bg', {{ opacity: 0, scale: 0.86, rotation: -4 }}, {{ opacity: 1, scale: 1.0, rotation: -2.1, duration: 0.14, ease: 'back.out(2.0)' }}, u.a);
     }}
   }}));
 
@@ -1429,10 +1431,11 @@ def build_chibi_html(
           const uEl = document.getElementById(u.id);
           const spoken = t >= (u.a - 0.015);
           if (u.pill) {{
-            if (uEl) uEl.className = spoken ? 'sub-word is-pill spoken pill-on' : 'sub-word is-pill';
+            const pillOn = t >= u.a;
+            if (uEl) uEl.className = pillOn ? 'sub-word is-pill spoken pill-on' : 'sub-word is-pill';
             if (u.hasPunct) {{
               const pEl = document.getElementById(u.id + '-p');
-              if (pEl) pEl.className = spoken ? 'out-punct pill-adj' : 'out-punct';
+              if (pEl) pEl.className = pillOn ? 'out-punct pill-adj' : 'out-punct';
             }}
           }} else if (uEl) {{
             uEl.className = spoken ? 'sub-word spoken' : 'sub-word';
