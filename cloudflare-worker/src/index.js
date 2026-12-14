@@ -236,6 +236,11 @@ async function handleBriefRoutes(request, env, url) {
         }),
         { expirationTtl: 604800 }
       );
+      if (sourceBriefId) {
+        await env.BOT_STATE.put(`video_brief:${String(body.video_id)}`, sourceBriefId, {
+          expirationTtl: 604800,
+        });
+      }
     }
     return new Response(JSON.stringify({ ok: true }), {
       status: 200,
@@ -709,15 +714,20 @@ async function createRevisionBriefAndTrigger(
     throw new Error("CIRCLECI_TOKEN manquant.");
   }
   let sourceBriefId = "";
-  const lastVideo = await getLastVideo(env, chatId);
-  if (lastVideo && (!lastVideo.video_id || lastVideo.video_id === String(videoId))) {
-    sourceBriefId = String(lastVideo.source_brief_id || "");
-    if (!sourceBriefId && env.BOT_STATE) {
-      const rawLastBrief = await env.BOT_STATE.get(`last_brief:${chatId}`);
-      if (rawLastBrief) {
-        try {
-          sourceBriefId = String(JSON.parse(rawLastBrief)?.brief_id || "");
-        } catch {}
+  if (env.BOT_STATE && videoId) {
+    sourceBriefId = String((await env.BOT_STATE.get(`video_brief:${String(videoId)}`)) || "").trim();
+  }
+  if (!sourceBriefId) {
+    const lastVideo = await getLastVideo(env, chatId);
+    if (lastVideo && (!lastVideo.video_id || lastVideo.video_id === String(videoId))) {
+      sourceBriefId = String(lastVideo.source_brief_id || "");
+      if (!sourceBriefId && env.BOT_STATE) {
+        const rawLastBrief = await env.BOT_STATE.get(`last_brief:${chatId}`);
+        if (rawLastBrief) {
+          try {
+            sourceBriefId = String(JSON.parse(rawLastBrief)?.brief_id || "");
+          } catch {}
+        }
       }
     }
   }
