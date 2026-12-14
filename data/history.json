@@ -717,6 +717,40 @@
         ],
         "mean_volume_db": -17.3
       }
+    },
+    {
+      "video_id": "20261214-131450-chi",
+      "mode": "chibi",
+      "topic": "Remplacer la suite Adobe gratuitement",
+      "title": "Remplacer la suite Adobe gratuitement #Shorts",
+      "version": 1,
+      "status": "pending_approval",
+      "created_at": "2026-12-14T13:14:50.795652+00:00",
+      "updated_at": "2026-12-14T13:17:08.150593+00:00",
+      "stats": {
+        "duration_sec": 26.43,
+        "size_mb": 3.92,
+        "frames": 793,
+        "elapsed_sec": 34.0,
+        "tts_engine": "edge-tts (fr-FR-RemyMultilingualNeural)",
+        "render_engine": "html-gsap-chibi",
+        "qa_sheet_path": "/home/circleci/project/output/qa_sheet.jpg"
+      },
+      "qa": {
+        "passed": false,
+        "score": 6,
+        "auto_retried": true,
+        "auto_fixed": [],
+        "blocking": [
+          "La scène s01 comporte une non-conformité majeure : le texte affiché en bas dit 'Tu peux remplacer presque toute la suite Adobe, sans payer' mais il y a un désalignement/redondance manifeste avec le bloc supérieur et le manifeste (« sans payer » dans la phrase en bas versus le design global). Plus grave : le texte de la scène s05 affiche 'Pour la 3D, Blender remplace Cinema 4D' alors que le manifeste indique qu'on parle de Premiere Pro d'abord, créant une confusion textuelle majeure entre les fenêtres et les sous-titres.",
+          "La scène s04 affiche 'Et pour Illustrator, tu as Inkscape.' en bas, mais la fenêtre du haut montre Inkscape, tandis que le manifeste cite Photopea et Inkscape mais l'écran montre uniquement Inkscape sans transition claire."
+        ],
+        "warnings": [
+          "Les arrière-plans avec le personnage de Goku (chibi) sont cohérents et respectent la charte graphique de la marque Actu Tech.",
+          "L'utilisation des badges et fenêtres (windows) est globalement propre et lisible."
+        ],
+        "mean_volume_db": -17.3
+      }
     }
   ]
 }
