@@ -791,9 +791,9 @@
       "topic": "C'est quoi le RAG pour connecter une IA à tes documents",
       "title": "C'est quoi le RAG pour connecter l'IA à tes documents ? #Shorts",
       "version": 1,
-      "status": "pending_approval",
+      "status": "published",
       "created_at": "2026-12-14T17:00:00.000000+00:00",
-      "updated_at": "2026-12-14T16:34:01.026061+00:00",
+      "updated_at": "2026-12-14T17:06:12.369838+00:00",
       "topic_id": "rag-ai",
       "stats": {
         "duration_sec": 30.07,
@@ -814,6 +814,26 @@
         "blocking": [],
         "warnings": [],
         "mean_volume_db": -17.3
+      },
+      "publish_results": {
+        "youtube": {
+          "status": "published",
+          "id": "AmrQ5xJNrOI",
+          "url": "https://youtube.com/shorts/AmrQ5xJNrOI"
+        },
+        "facebook": {
+          "status": "published",
+          "id": "1638938008002092",
+          "url": "https://www.facebook.com/reel/1638938008002092"
+        },
+        "instagram": {
+          "status": "published",
+          "id": "17981466972152527"
+        },
+        "tiktok": {
+          "status": "draft_inbox",
+          "id": "v_inbox_file~v2.7719207133002319894"
+        }
       }
     }
   ]
