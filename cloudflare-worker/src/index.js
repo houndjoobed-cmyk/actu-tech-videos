@@ -289,6 +289,7 @@ function emptyProject(mode = "") {
     topic: "",
     user_script: "",
     creative_notes: "",
+    script_docs: [],
     voice_file_ids: [],
     rush_file_id: "",
     rush_url: "",
@@ -385,6 +386,7 @@ function projectHasLaunchableContent(project, assets) {
   return Boolean(
     project.user_script ||
       project.topic ||
+      (project.script_docs && project.script_docs.length) ||
       (project.voice_file_ids && project.voice_file_ids.length) ||
       assets.length ||
       project.rush_file_id ||
@@ -403,6 +405,10 @@ function summarizeProjectHtml(project, assets) {
     lines.push(`• Script fidèle + créatif : <i>${escapeHtml(project.user_script.slice(0, 130))}${project.user_script.length > 130 ? "…" : ""}</i>`);
   } else if (project.topic) {
     lines.push(`• Sujet : <i>${escapeHtml(project.topic.slice(0, 130))}</i>`);
+  }
+  if (project.script_docs?.length) {
+    const docNames = project.script_docs.map((d) => escapeHtml(d.filename || "script.pdf")).join(", ");
+    lines.push(`• Document(s) script : <b>${project.script_docs.length}</b> (${docNames})`);
   }
   if (project.creative_notes) {
     lines.push(`• Notes créatives : <i>${escapeHtml(project.creative_notes.slice(0, 110))}</i>`);
@@ -536,6 +542,7 @@ async function createBriefAndTriggerGenerate(env, chatId, project, assets) {
     topic: project.topic || "",
     user_script: project.user_script || "",
     creative_notes: project.creative_notes || "",
+    script_docs: project.script_docs || [],
     voice_file_ids: project.voice_file_ids || [],
     rush_file_id: project.rush_file_id || "",
     rush_url: project.rush_url || "",
@@ -754,6 +761,7 @@ async function runBrainAgent(env, chatId, att, modeHint = "") {
     topic: project.topic || null,
     user_script_preview: project.user_script ? project.user_script.slice(0, 500) : null,
     user_script_chars: project.user_script ? project.user_script.length : 0,
+    script_docs: (project.script_docs || []).map((d) => d.filename || "document"),
     creative_notes: project.creative_notes || null,
     screenshots_count: nShots,
     icons_count: nIcons,
@@ -783,7 +791,7 @@ Tu pilotes un studio vidéo cloud avec 8 formats :
 DERNIÈRE VIDÉO GÉNÉRÉE : ${lastVideoDesc}
 
 RÈGLES D'OR DE DÉCISION :
-1. "update_project" : quand l'utilisateur envoie un script (long texte >= 200 car. ou structuré), des captures/icônes, un sujet, ou précise des consignes ("respecte fidèlement le script mais ajoute les animations et le savoir-faire du format, ne sois pas trop carré"). Sauvegarde sans lancer tout de suite pour lui permettre d'ajouter d'autres images/notes, sauf s'il demande explicitement de lancer maintenant ! Propose 1 ou 2 idées d'animations concrètes adaptées au format.
+1. "update_project" : quand l'utilisateur envoie un script (long texte >= 200 car., document PDF/TXT/MD/DOCX ou texte structuré), des captures/icônes, un sujet, ou précise des consignes ("respecte fidèlement le script mais ajoute les animations et le savoir-faire du format, ne sois pas trop carré"). Sauvegarde sans lancer tout de suite pour lui permettre d'ajouter d'autres images/notes, sauf s'il demande explicitement de lancer maintenant ! Propose 1 ou 2 idées d'animations concrètes adaptées au format.
 2. "launch_generate" : UNIQUEMENT quand l'utilisateur dit explicitement de lancer / générer / démarrer la vidéo ("lance", "vas-y", "génère", "fais la vidéo", "go") OU envoie une commande directe courte sans autre ajout attendu (et que le dossier ou son message contient un sujet/script/vocal/rush). Si le mode n'était pas précisé, déduis le meilleur format (par ex. "chibi" pour un tuto/script avec captures/icônes, "news" pour une actu).
 3. "analyze_reference" : quand l'utilisateur envoie une vidéo exemple / modèle (ou lien vidéo) en demandant d'analyser ce style, de faire "comme cette vidéo", ou "dis-moi ce dont tu as besoin pour faire pareil". (À ne pas confondre avec "montage" où il envoie SON propre rush face-cam à découper/sous-titrer.)
 4. "revise_video" / "publish_video" / "reject_video" : s'il demande de modifier, publier ou rejeter la dernière vidéo (utilise video_id de DERNIÈRE VIDÉO GÉNÉRÉE).
@@ -807,6 +815,7 @@ FORMAT DE RÉPONSE JSON STRICT UNIQUEMENT :
 
   const turnSummary = [
     att.rawText ? `Message utilisateur : ${att.rawText}` : "",
+    att.docFileId ? `[Document script joint ce tour-ci : ${att.docFilename || "document"} (${att.docMime || "pdf/doc"})]` : "",
     att.mediaFileId ? `[Image jointe ce tour-ci : ${att.assetKind}, nom=${att.filename || "photo"}]` : "",
     att.voiceFileId ? "[Note vocale jointe ce tour-ci]" : "",
     att.rushFileId ? "[Fichier vidéo joint ce tour-ci (<= 20 Mo)]" : "",
@@ -827,7 +836,7 @@ FORMAT DE RÉPONSE JSON STRICT UNIQUEMENT :
       decision = { action: "analyze_reference", reply_html: "🔎 Je lance l'analyse de ta vidéo modèle en arrière-plan !", updates: {} };
     } else if (/^(lance|g[ée]n[èe]re|go|vas-y|c'est bon)\b/i.test(att.rawText) && projectHasLaunchableContent(project, assets)) {
       decision = { action: "launch_generate", reply_html: "🚀 Parfait, je lance la génération !", updates: {} };
-    } else if (looksLikeScript || att.mediaFileId || att.voiceFileId) {
+    } else if (looksLikeScript || att.docFileId || att.mediaFileId || att.voiceFileId) {
       decision = {
         action: "update_project",
         reply_html: "✅ Bien reçu et ajouté à ton dossier ! Tu peux encore envoyer des captures/icônes ou cliquer sur <b>🚀 Lancer</b>.",
@@ -836,7 +845,7 @@ FORMAT DE RÉPONSE JSON STRICT UNIQUEMENT :
     } else {
       decision = {
         action: "chat",
-        reply_html: "Je suis prêt ! Tu peux me parler, m'envoyer un <b>script + captures/icônes</b>, ou choisir un format ci-dessous.",
+        reply_html: "Je suis prêt ! Tu peux me parler, m'envoyer un <b>script (texte ou PDF) + captures/icônes</b>, ou choisir un format ci-dessous.",
         updates: {},
       };
     }
@@ -856,6 +865,16 @@ FORMAT DE RÉPONSE JSON STRICT UNIQUEMENT :
     project.creative_notes = project.creative_notes
       ? `${project.creative_notes}\n${String(upd.creative_notes).trim()}`.trim()
       : String(upd.creative_notes).trim();
+  }
+  if (att.docFileId) {
+    project.script_docs = Array.isArray(project.script_docs) ? project.script_docs : [];
+    if (!project.script_docs.some((d) => d.file_id === att.docFileId) && project.script_docs.length < 4) {
+      project.script_docs.push({
+        file_id: att.docFileId,
+        filename: att.docFilename || "script.pdf",
+        mime: att.docMime || "application/pdf",
+      });
+    }
   }
   if (att.voiceFileId && !project.voice_file_ids.includes(att.voiceFileId)) {
     project.voice_file_ids.push(att.voiceFileId);
@@ -1144,10 +1163,15 @@ function extractAttachments(msg) {
 
   let rushFileId = msg.video?.file_id || "";
   let rushSize = Number(msg.video?.file_size || 0);
+  let docFileId = "";
+  let docFilename = "";
+  let docMime = "";
+  let docSize = 0;
 
   if (msg.document) {
     const dmime = String(msg.document.mime_type || "").toLowerCase();
     const fname = String(msg.document.file_name || "");
+    const lowerName = fname.toLowerCase();
     if (dmime.startsWith("image/") && !mediaFileId) {
       mediaFileId = msg.document.file_id;
       filename = fname;
@@ -1157,6 +1181,17 @@ function extractAttachments(msg) {
       rushSize = Number(msg.document.file_size || 0);
       filename = fname;
       mime = dmime;
+    } else if (
+      dmime === "application/pdf" ||
+      dmime === "text/plain" ||
+      dmime === "text/markdown" ||
+      dmime === "application/vnd.openxmlformats-officedocument.wordprocessingml.document" ||
+      /\.(pdf|txt|md|docx)$/i.test(lowerName)
+    ) {
+      docFileId = msg.document.file_id;
+      docFilename = fname || "script.pdf";
+      docMime = dmime || (lowerName.endsWith(".pdf") ? "application/pdf" : "text/plain");
+      docSize = Number(msg.document.file_size || 0);
     }
   }
 
@@ -1173,6 +1208,10 @@ function extractAttachments(msg) {
     mime,
     width,
     height,
+    docFileId,
+    docFilename,
+    docMime,
+    docSize,
     rushFileId,
     rushSize,
     voiceFileId,
@@ -1225,12 +1264,19 @@ async function handleMessage(msg, env) {
     }
   }
 
-  // Check Telegram 20 MB Bot API file size limit for uploaded videos
+  // Check Telegram 20 MB Bot API file size limit for uploaded videos or script documents
   if (att.rushFileId && att.rushSize > 20 * 1024 * 1024) {
     await tgSend(
       env,
       "⚠️ Cette vidéo dépasse <b>20 Mo</b> (limite de l'API Bot Telegram).\n" +
         "Compresse-la un peu ou envoie-moi un <b>lien Google Drive public</b> ici !"
+    );
+    return;
+  }
+  if (att.docFileId && att.docSize > 20 * 1024 * 1024) {
+    await tgSend(
+      env,
+      "⚠️ Ce document dépasse <b>20 Mo</b> (limite Telegram Bot API). Envoie une version allégée ou colle le texte directement."
     );
     return;
   }
@@ -1323,10 +1369,20 @@ async function handleMessage(msg, env) {
     project.mode = mode;
     if (mode === "saas" && !project.aspect) project.aspect = "16:9";
     if (att.voiceFileId) project.voice_file_ids.push(att.voiceFileId);
+    if (att.docFileId) {
+      project.script_docs = Array.isArray(project.script_docs) ? project.script_docs : [];
+      if (!project.script_docs.some((d) => d.file_id === att.docFileId) && project.script_docs.length < 4) {
+        project.script_docs.push({
+          file_id: att.docFileId,
+          filename: att.docFilename || "script.pdf",
+          mime: att.docMime || "application/pdf",
+        });
+      }
+    }
     if (att.rushFileId) project.rush_file_id = att.rushFileId;
     if (att.rushUrl && mode === "montage") project.rush_url = att.rushUrl;
 
-    if (!arg && !att.voiceFileId && !att.mediaFileId && !att.rushFileId && !projectHasLaunchableContent(project, assets) && mode !== "news") {
+    if (!arg && !att.docFileId && !att.voiceFileId && !att.mediaFileId && !att.rushFileId && !projectHasLaunchableContent(project, assets) && mode !== "news") {
       await saveProject(env, chatId, project);
       const meta = MODE_META[mode];
       await tgSend(env, `${meta.icon} <b>Format sélectionné : ${escapeHtml(meta.label)}</b>\n\n${meta.need}`, {
@@ -1335,13 +1391,19 @@ async function handleMessage(msg, env) {
       return;
     }
 
-    // If user sent a long script with the command (e.g., `/chibi <long script>`), queue in project & ask if more captures/icons are coming
-    if (arg && (arg.length >= 220 || arg.includes("\n"))) {
-      project.user_script = arg;
+    // If user sent a script document or long text with the command, queue in project & show Launch button
+    if (att.docFileId || (arg && (arg.length >= 220 || arg.includes("\n")))) {
+      if (arg) {
+        if (att.docFileId && arg.length < 220 && !arg.includes("\n")) {
+          project.creative_notes = project.creative_notes ? `${project.creative_notes}\n${arg}`.trim() : arg;
+        } else {
+          project.user_script = arg;
+        }
+      }
       await saveProject(env, chatId, project);
       await tgSend(
         env,
-        `📝 Script bien enregistré dans le dossier (<b>${escapeHtml(MODE_META[mode].label)}</b>).\n` +
+        `📄 Script bien enregistré dans le dossier (<b>${escapeHtml(MODE_META[mode].label)}</b>).\n` +
           `Tu peux maintenant m'envoyer tes captures 📸 / icônes ou cliquer sur <b>🚀 Lancer</b> !\n\n${summarizeProjectHtml(project, assets)}`,
         { reply_markup: buildProjectKeyboard(project, assets) }
       );

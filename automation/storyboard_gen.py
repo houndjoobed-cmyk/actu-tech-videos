@@ -487,6 +487,24 @@ def _build_vision_asset_parts(
     return parts
 
 
+def _build_pdf_parts(user_pdfs: list[dict[str, Any]]) -> list[Any]:
+    """Attach uploaded script PDF documents directly as multimodal PDF parts for Gemini."""
+    parts: list[Any] = []
+    for item in user_pdfs[:4]:
+        path_str = str(item.get("path") or "").strip()
+        p = pathlib.Path(path_str) if path_str else None
+        if not p or not p.is_file():
+            continue
+        if p.stat().st_size > 15 * 1024 * 1024:
+            print(f"[storyboard_gen] PDF skipped (>15 MB): {p.name}", flush=True)
+            continue
+        idx = item.get("index", 1)
+        fname = str(item.get("filename") or p.name).strip()
+        parts.append(f"DOCUMENT PDF SCRIPT #{idx} ({fname}) :")
+        parts.append(types.Part.from_bytes(data=p.read_bytes(), mime_type="application/pdf"))
+    return parts
+
+
 def _generate_json_with_retry(
     client: genai.Client,
     prompt: str,
@@ -562,6 +580,8 @@ def generate_storyboard(
     video_id = now.strftime("%Y%m%d-%H%M%S") + f"-{mode[:3]}"
 
     user_script = str(ctx.get("user_script") or "").strip()
+    user_pdfs: list[dict[str, Any]] = list(ctx.get("user_pdfs") or [])
+    has_user_script = bool(user_script or user_pdfs)
     creative_notes = str(ctx.get("creative_notes") or "").strip()
     user_screenshots: list[dict[str, Any]] = list(ctx.get("user_screenshots") or [])
     user_icons: list[dict[str, Any]] = list(ctx.get("user_icons") or [])
@@ -576,8 +596,8 @@ def generate_storyboard(
 
     sources: list[str] = []
     if mode == "news":
-        rss_direct = [] if (selected_topic or user_script) else _fetch_rss_headlines(limit=12)
-        if not selected_topic and not user_script and len(rss_direct) >= 3:
+        rss_direct = [] if (selected_topic or has_user_script) else _fetch_rss_headlines(limit=12)
+        if not selected_topic and not has_user_script and len(rss_direct) >= 3:
             excluded = "\n".join(recent) if recent else "Aucun sujet précédent."
             rss_lines = [
                 f"{idx}. [{it['source']}] {it['title']} — {it['summary']} ({it['url']})"
@@ -607,10 +627,15 @@ def generate_storyboard(
         )
         topic_label = selected_topic or "Actualité IA & Tech du jour"
     elif mode == "chibi":
-        topic_label = selected_topic or (user_script.splitlines()[0][:120] if user_script else "") or "Outil open source indispensable pour gagner du temps avec l'IA"
+        topic_label = (
+            selected_topic
+            or (user_script.splitlines()[0][:120] if user_script else "")
+            or (pathlib.Path(str(user_pdfs[0].get("filename") or "")).stem if user_pdfs else "")
+            or "Outil open source indispensable pour gagner du temps avec l'IA"
+        )
         chibi_scene_rule = (
             "- Durée & Structure (6 à 12 SCÈNES `s01..sNN`) : commence par `hook`, termine par `outro`, et choisis librement le meilleur enchaînement parmi `cards4`, `limitation`, `window`, `terminal`, `big_stat`, `grid` selon les moments du script ! Si plusieurs captures d'écran sont fournies, crée plusieurs scènes `window` (ou associe `screenshot_index` aux scènes adaptées)."
-            if user_script
+            if has_user_script
             else "- Types obligatoires dans l'ordre (`s01..s08`) : `s01`: `hook` (avec `hook_question`, `badge_text`, `left_title`, `left_sub`, `right_title`, `right_lines`, `old_value`, `new_value`, `counter_label`), `s02`: `cards4` (3 items + `targets`), `s03`: `limitation` (`struck_label`, `before_title`, `processor_label`, `processor_sub`, `after_title`, `badge_text`), `s04`: `window` (`url` GitHub/site si pertinent, `repo_title`, `badge_text`, `rail_step: 1`), `s05`: `terminal` (`command`, `output`, `chips`, `rail_step: 2`), `s06`: `big_stat` (`table_title`, `left_title`, `left_value`, `left_sub`, `right_title`, `right_value`, `right_sub`, `rail_step: 2`), `s07`: `grid` (`code_lines`, `badge_text`, `rail_step: 3`), `s08`: `outro` (`cta_keyword`, `dm1`, `dm2`)."
         )
         context_block = (
@@ -678,10 +703,13 @@ def generate_storyboard(
         topic_label = selected_topic
 
     extra_directives: list[str] = []
-    if user_script:
+    if has_user_script:
+        pdf_names = ", ".join(str(d.get("filename") or "script.pdf") for d in user_pdfs)
+        script_intro = f"SCRIPT FOURNI PAR L'UTILISATEUR :\n«««\n{user_script}\n»»»\n" if user_script else ""
+        pdf_intro = f"DOCUMENT(S) PDF SCRIPT CI-JOINT(S) ({pdf_names}) : lis intégralement le document PDF joint.\n" if user_pdfs else ""
         extra_directives.append(
-            "SCRIPT FOURNI PAR L'UTILISATEUR (MODE FIDÈLE + SAVOIR-FAIRE CRÉATIF — NE SOIS PAS CARRÉ) :\n"
-            f"«««\n{user_script}\n»»»\n"
+            "SOURCE SCRIPT UTILISATEUR (MODE FIDÈLE + SAVOIR-FAIRE CRÉATIF — NE SOIS PAS CARRÉ) :\n"
+            f"{pdf_intro}{script_intro}"
             "RÈGLES CRÉATIVES ESSENTIELLES SUR CE SCRIPT :\n"
             "1. RESPECT FIDÈLE : garde le fil logique, les idées, les faits, les noms d'outils et les phrases marquantes de ce script sans le trahir ni changer le sujet.\n"
             "2. NE SOIS PAS RIGIDE / CARRÉ : ne te contente pas de découper platement le texte ! Injecte TOUT le savoir-faire du format "
@@ -716,7 +744,7 @@ def generate_storyboard(
         )
 
     directives_block = ("\n\n" + "\n\n".join(extra_directives)) if extra_directives else ""
-    media_parts = _build_vision_asset_parts(user_screenshots, user_icons)
+    media_parts = _build_vision_asset_parts(user_screenshots, user_icons) + _build_pdf_parts(user_pdfs)
 
     prompt = f"""Tu es le scénariste et directeur artistique de la chaîne « {brand['brand_name']} ».
 Crée un storyboard JSON complet pour une vidéo courte en français ({aspect_ratio}).

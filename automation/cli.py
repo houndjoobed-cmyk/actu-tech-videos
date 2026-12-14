@@ -244,6 +244,24 @@ def _notify_worker_last_video(storyboard: VideoStoryboard) -> None:
         print(f"[cli] last-video notify skipped: {exc}", flush=True)
 
 
+def _extract_docx_text(docx_path: pathlib.Path) -> str:
+    """Extract readable paragraph text from a .docx archive using stdlib zipfile + XML."""
+    import xml.etree.ElementTree as ET
+    import zipfile
+
+    with zipfile.ZipFile(docx_path, "r") as zf:
+        xml_bytes = zf.read("word/document.xml")
+    root = ET.fromstring(xml_bytes)
+    paragraphs: list[str] = []
+    for p in root.iter():
+        if p.tag.endswith("}p"):
+            chunks = [el.text for el in p.iter() if el.tag.endswith("}t") and el.text]
+            line = "".join(chunks).strip()
+            if line:
+                paragraphs.append(line)
+    return "\n".join(paragraphs).strip()
+
+
 def cmd_generate(args: argparse.Namespace) -> None:
     brand = _load_json(BRAND_PATH, {})
     topics_cfg = _load_json(TOPICS_PATH, {"priority_queue": [], "concept_bank": []})
@@ -276,6 +294,53 @@ def cmd_generate(args: argparse.Namespace) -> None:
             context_assets["creative_notes"] = str(brief["creative_notes"]).strip()
         if brief.get("reference_spec"):
             context_assets["reference_spec"] = brief["reference_spec"]
+
+        raw_docs = list(brief.get("script_docs") or [])
+        if raw_docs:
+            docs_dir = WORK_DIR / "user_docs"
+            docs_dir.mkdir(parents=True, exist_ok=True)
+            user_pdfs: list[dict[str, Any]] = []
+            extracted_texts: list[str] = []
+            for idx, doc_item in enumerate(raw_docs[:4], 1):
+                fid = str(doc_item.get("file_id") or "").strip()
+                if not fid:
+                    continue
+                fname = str(doc_item.get("filename") or f"script_{idx}.pdf").strip()
+                ext_guess = pathlib.Path(fname).suffix.lower() or ".pdf"
+                local_doc = download_file(
+                    fid,
+                    docs_dir / f"doc_{idx:02d}{ext_guess}",
+                    max_mb=20,
+                    preserve_ext=True,
+                )
+                suffix = local_doc.suffix.lower()
+                if suffix in (".txt", ".md"):
+                    txt_val = local_doc.read_text(encoding="utf-8", errors="replace").strip()
+                    if txt_val:
+                        extracted_texts.append(f"[{fname}]\n{txt_val}")
+                elif suffix == ".docx":
+                    docx_val = _extract_docx_text(local_doc)
+                    if docx_val:
+                        extracted_texts.append(f"[{fname}]\n{docx_val}")
+                elif suffix == ".pdf":
+                    user_pdfs.append(
+                        {
+                            "index": len(user_pdfs) + 1,
+                            "path": str(local_doc),
+                            "filename": fname,
+                            "mime": "application/pdf",
+                        }
+                    )
+            if extracted_texts:
+                prev_script = str(context_assets.get("user_script") or "").strip()
+                merged_txt = "\n\n".join(extracted_texts)
+                context_assets["user_script"] = f"{prev_script}\n\n{merged_txt}".strip() if prev_script else merged_txt
+            if user_pdfs:
+                context_assets["user_pdfs"] = user_pdfs
+            if not topic_txt:
+                first_name = pathlib.Path(str(raw_docs[0].get("filename") or "Script PDF")).stem
+                topic_txt = first_name[:120]
+                reporter.set_topic(topic_txt)
 
         voice_fids: list[str] = list(brief.get("voice_file_ids") or [])
         single_voice = str(getattr(args, "voice_file_id", "") or "").strip()
