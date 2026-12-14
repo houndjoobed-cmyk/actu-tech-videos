@@ -293,8 +293,11 @@ def audit_storyboard_rules(storyboard: VideoStoryboard, brand: dict[str, Any]) -
         # 5. Prevent verbatim subtitle dumps in limitation & callout
         if sc.type == "limitation":
             has_cmp = bool(sc.data.get("good_label") or sc.data.get("bad_label"))
+            has_chibi_lim = storyboard.mode == "chibi" and bool(
+                sc.data.get("struck_label") or sc.data.get("before_title") or sc.data.get("icon_index") is not None
+            )
             rows = [str(r).strip() for r in (sc.data.get("rows") or []) if str(r).strip()]
-            if not has_cmp and (not rows or rows == [sc.display]):
+            if not has_cmp and not has_chibi_lim and (not rows or rows == [sc.display]):
                 p1, p2 = _split_concise_tips(sc.display)
                 sc.data["rows"] = [p1, p2]
                 auto_fixed.append(f"{sc.id}: points concis générés pour limitation")
@@ -308,15 +311,19 @@ def audit_storyboard_rules(storyboard: VideoStoryboard, brand: dict[str, Any]) -
                     warnings.append(f"{sc.id}: ligne checklist longue ({len(str(r))} car.)")
 
         if sc.type == "callout":
-            l1 = str(sc.data.get("line1") or "").strip()
-            l2 = str(sc.data.get("line2") or "").strip()
-            if not (l1 and l2):
-                p1, p2 = _split_concise_tips(sc.display)
-                if not l1:
-                    sc.data["line1"] = p1
-                if not l2:
-                    sc.data["line2"] = p2
-                auto_fixed.append(f"{sc.id}: conseils courts line1/line2 extraits pour callout")
+            has_chibi_flow = bool(
+                sc.data.get("flow_icons") or sc.data.get("flow_nodes") or sc.data.get("flow_result")
+            )
+            if not has_chibi_flow:
+                l1 = str(sc.data.get("line1") or "").strip()
+                l2 = str(sc.data.get("line2") or "").strip()
+                if not (l1 and l2):
+                    p1, p2 = _split_concise_tips(sc.display)
+                    if not l1:
+                        sc.data["line1"] = p1
+                    if not l2:
+                        sc.data["line2"] = p2
+                    auto_fixed.append(f"{sc.id}: conseils courts line1/line2 extraits pour callout")
 
         # 6. News cards4 headline vs bullet count consistency
         if storyboard.mode == "news" and sc.type == "cards4":

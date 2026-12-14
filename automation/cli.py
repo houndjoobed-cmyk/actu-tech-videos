@@ -289,7 +289,14 @@ def cmd_generate(args: argparse.Namespace) -> None:
             context_assets["aspect_ratio"] = aspect
 
         if brief.get("user_script"):
-            context_assets["user_script"] = str(brief["user_script"]).strip()
+            raw_us = str(brief["user_script"]).strip()
+            import re as _re
+
+            if not (
+                brief.get("script_docs")
+                and _re.fullmatch(r"\[.*(?:pdf|document|extrait|script|fichier).*\]", raw_us, _re.IGNORECASE)
+            ):
+                context_assets["user_script"] = raw_us
         if brief.get("creative_notes"):
             context_assets["creative_notes"] = str(brief["creative_notes"]).strip()
         if brief.get("reference_spec"):
@@ -367,18 +374,28 @@ def cmd_generate(args: argparse.Namespace) -> None:
         user_icons: list[dict[str, Any]] = []
         raw_assets = list(brief.get("assets") or [])
         if raw_assets:
+            from PIL import Image
+
             assets_dir = WORK_DIR / "user_assets"
             assets_dir.mkdir(parents=True, exist_ok=True)
-            for idx, item in enumerate(raw_assets[:12], 1):
+            for idx, item in enumerate(raw_assets[:16], 1):
                 fid = str(item.get("file_id") or "").strip()
                 if not fid:
                     continue
                 kind = "icon" if item.get("kind") == "icon" else "screenshot"
                 local_path = download_file(
                     fid,
-                    assets_dir / f"{kind}_{idx:02d}.jpg",
+                    assets_dir / f"asset_{idx:02d}.jpg",
                     preserve_ext=True,
                 )
+                if kind != "icon":
+                    try:
+                        with Image.open(local_path) as im:
+                            w, h = im.size
+                        if w > 0 and h > 0 and max(w, h) <= 640 and 0.85 <= (w / h) <= 1.18:
+                            kind = "icon"
+                    except Exception:
+                        pass
                 entry = {
                     "index": len(user_icons) + 1 if kind == "icon" else len(user_screenshots) + 1,
                     "path": str(local_path),

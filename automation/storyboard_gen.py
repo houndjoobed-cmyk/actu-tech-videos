@@ -124,6 +124,126 @@ Chaque titre (`title_lines`) contient 1 à 2 lignes max, courtes (<= 16 caractè
    }
 """
 
+CHIBI_SCENE_CATALOG_GUIDE = """
+CATALOGUE STRICT DES SCÈNES POUR LE MODE `chibi` (Blueprint + Avatar Chibi + Pilules Indigo) :
+IMPORTANT : utilise UNIQUEMENT ces champs dans `data` ! N'invente JAMAIS de marques ou chiffres absents du sujet/script (jamais de « Claude », « ChatGPT », « document-brut.pdf », « 84 000 », « 80 000 » ou « DOC » s'ils ne sont pas dans le script).
+Sur chaque scène `s01..sNN`, tu peux définir :
+- `"chibi_pose"`: `""` (masqué sur `s01` hook) ou `"present" | "stop" | "magnifier" | "shock" | "wink" | "point"`
+- `"rail_step"`: `0` (masqué), `1`, `2` ou `3` (doit correspondre aux 3 labels de `s01.data.rail_labels`)
+
+Types disponibles pour `chibi` :
+1. `hook` (TOUJOURS en `s01`)
+   data: {
+     "rail_labels": ["Étape 1", "Étape 2", "Étape 3"], // 3 mots très courts tirés du script (ex: ["Design", "Vidéo", "Ton studio"])
+     "chibi_pose": "",
+     "hook_question": "Titre d'accroche court",
+     "badge_text": "Pilule indigo ex: GRATUIT",
+     "left_title": "Coût ou problème actuel",
+     "left_sub": "Courte précision optionnelle",
+     "left_badge": "ex: 67 €/mois",
+     "left_icon_index": 4, // index ICÔNE #... si pertinent
+     "right_title": "Solution gratuite",
+     "right_icon_indices": [3, 5, 6, 1], // ou "right_lines": ["✓ Point 1", "✓ Point 2", "✓ Point 3"]
+     "right_badge": "ex: 0 € / mois",
+     "old_value": 67, // entier optionnel pour compteur animé (avec "new_value" et "value_suffix")
+     "new_value": 0,
+     "value_suffix": " €/mois",
+     "counter_label": "ABONNEMENT MENSUEL",
+     "brand_tag": "Actu Tech • Gratuit"
+   }
+
+2. `limitation` (problème, coût caché ou comparatif Avant/Après)
+   data: {
+     "chibi_pose": "stop",
+     "rail_step": 0,
+     "struck_label": "Ce qu'on veut éviter ex: Abonnement 67 €/mois",
+     // Option A (focus simple avec icône ex: cadenas) :
+     "icon_index": 4,
+     "card_title": "Titre court du blocage ou de la limite",
+     "card_sub": "Courte phrase explicative (<= 50 car.)",
+     "badge_text": "Ce qui change ✓",
+     // Option B (comparaison 2 cartes) :
+     "before_title": "Payant", "before_sub": "...", "before_icon_index": 4,
+     "after_title": "Libre", "after_sub": "...", "after_icon_index": 2
+   }
+
+3. `cards4` (2, 3 ou 4 cartes outils/points clés — supporte 4 cartes en grille 2x2 !)
+   data: {
+     "chibi_pose": "present",
+     "rail_step": 0,
+     "card_title": "Titre de section (ex: 4 alternatives gratuites)",
+     "items": [
+       {"title": "Photopea", "subtitle": "remplace Photoshop", "user_icon_index": 3}
+     ],
+     // NE METS "targets" QUE si des plateformes cibles sont citées dans le script ; NE METS PAS ["Claude","ChatGPT"] !
+     // NE METS "metric_label" QUE si le script parle d'une jauge/saturation (ex: charge CPU).
+     "badge_text": "Optionnel ex: 100 % gratuit"
+   }
+
+4. `window` (fenêtre macOS avec vraie capture d'écran OU 2 outils en transition dans la même scène)
+   data: {
+     "chibi_pose": "magnifier",
+     "rail_step": 1,
+     // Utilise "panels" (liste de 1 ou 2 objets) quand une scène présente 1 OU 2 logiciels successifs :
+     "panels": [
+       {
+         "title": "Photopea — Navigateur",
+         "screenshot_index": 3, // index CAPTURE #... réel !
+         "icon_index": 3,       // index ICÔNE #... réel
+         "badge_text": "Dans le navigateur • 0 €"
+       },
+       {
+         "title": "Inkscape — Vectoriel",
+         "icon_index": 5,       // si pas de capture dédiée, affiche une belle carte vitrine avec son icône
+         "subtitle": "Logos, icônes & illustrations SVG",
+         "tags": ["SVG", "Vectoriel", "Gratuit"],
+         "badge_text": "Open source • PC & Mac"
+       }
+     ]
+     // (Pour 1 seul écran, tu peux aussi mettre directement "window_title", "screenshot_index", "icon_index", "badge_text".)
+   }
+
+5. `checklist` (3 ou 4 pilules vertes cochées en cascade)
+   data: {
+     "chibi_pose": "wink",
+     "rail_step": 3,
+     "icon_index": 2,
+     "card_title": "Ce qui est garanti",
+     "rows": ["PC & Mac", "Sans filigrane", "Usage professionnel"]
+   }
+
+6. `callout` (schéma flux horizontal ou conseil clé)
+   data: {
+     "chibi_pose": "shock",
+     "rail_step": 3,
+     "card_title": "TON STUDIO COMPLET",
+     "flow_icons": [3, 5, 6, 1], // jusqu'à 4 index ICÔNE #... -> "Ton studio" -> "0 € / mois"
+     "flow_left_label": "4 logiciels pros",
+     "flow_center": "Ton studio",
+     "flow_center_sub": "Design & Vidéo",
+     "flow_result": "0 € / mois",
+     "flow_result_sub": "Pour toujours",
+     "badge_text": "Économie : 800 €/an"
+   }
+
+7. `big_stat` (1 chiffre géant animé OU tableau comparatif réel)
+   data: {
+     "stat_value": 0, "stat_prefix": "", "stat_suffix": " € / mois",
+     "card_label": "TON NOUVEAU BUDGET", "badge_text": "100 % GRATUIT", "icon_index": 2
+   }
+
+8. `terminal` / `grid` (uniquement si le script montre une commande terminal ou un traitement par lot)
+
+9. `outro` (TOUJOURS en dernière scène)
+   data: {
+     "chibi_pose": "point",
+     "rail_step": 3,
+     "cta_keyword": "MOTCLE", // mot exact cité après "Commente ..." dans le script !
+     "dm1": "Voici la liste complète !",
+     "dm2": "Tous les liens sont prêts."
+   }
+"""
+
 
 def _get_client() -> genai.Client:
     api_key = os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_API_KEY")
@@ -407,6 +527,9 @@ _PHONETIC_FIXES: list[tuple[re.Pattern[str], str]] = [
     (re.compile(r"\bpronpte\b", re.IGNORECASE), "prompt"),
     (re.compile(r"\bsue[- ]?b[ée]nte\b", re.IGNORECASE), "SWE-bench"),
     (re.compile(r"\bactu\s+t[èe]k\b", re.IGNORECASE), "Actu Tech"),
+    (re.compile(r"\bfotop[ée]a\b", re.IGNORECASE), "Photopea"),
+    (re.compile(r"\bbl[èe]ndeur\b", re.IGNORECASE), "Blender"),
+    (re.compile(r"\bdavinntchi\b", re.IGNORECASE), "DaVinci"),
 ]
 
 
@@ -461,19 +584,19 @@ def _build_vision_asset_parts(
     from PIL import Image
 
     parts: list[Any] = []
-    combined: list[tuple[str, dict[str, Any]]] = [
-        ("CAPTURE", item) for item in user_screenshots
+    combined: list[tuple[str, dict[str, Any], int]] = [
+        ("CAPTURE", item, 640) for item in user_screenshots
     ] + [
-        ("ICÔNE", item) for item in user_icons
+        ("ICÔNE", item, 256) for item in user_icons
     ]
-    for kind_lbl, item in combined[:8]:
+    for kind_lbl, item, max_side in combined[:16]:
         path_str = str(item.get("path") or "").strip()
         if not path_str or not pathlib.Path(path_str).is_file():
             continue
         try:
             with Image.open(path_str) as im:
                 rgb = im.convert("RGB")
-                rgb.thumbnail((512, 512))
+                rgb.thumbnail((max_side, max_side))
                 buf = io.BytesIO()
                 rgb.save(buf, format="JPEG", quality=82)
                 img_bytes = buf.getvalue()
@@ -581,6 +704,9 @@ def generate_storyboard(
 
     user_script = str(ctx.get("user_script") or "").strip()
     user_pdfs: list[dict[str, Any]] = list(ctx.get("user_pdfs") or [])
+    if user_pdfs and re.fullmatch(r"\[.*(?:pdf|document|extrait|script|fichier).*\]", user_script, re.IGNORECASE):
+        user_script = ""
+        ctx["user_script"] = ""
     has_user_script = bool(user_script or user_pdfs)
     creative_notes = str(ctx.get("creative_notes") or "").strip()
     user_screenshots: list[dict[str, Any]] = list(ctx.get("user_screenshots") or [])
@@ -634,19 +760,23 @@ def generate_storyboard(
             or "Outil open source indispensable pour gagner du temps avec l'IA"
         )
         chibi_scene_rule = (
-            "- Durée & Structure (6 à 12 SCÈNES `s01..sNN`) : commence par `hook`, termine par `outro`, et choisis librement le meilleur enchaînement parmi `cards4`, `limitation`, `window`, `terminal`, `big_stat`, `grid` selon les moments du script ! Si plusieurs captures d'écran sont fournies, crée plusieurs scènes `window` (ou associe `screenshot_index` aux scènes adaptées)."
+            "- Durée & Structure (6 à 12 SCÈNES `s01..sNN`) : commence par `hook`, termine par `outro`, et suis fidèlement le déroulé du script/PDF en choisissant les types exacts parmi `cards4`, `limitation`, `window`, `checklist`, `callout`, `big_stat`, `terminal`, `grid`.\n"
+            "- Si une scène mentionne deux logiciels de suite (ex: Photopea + Inkscape, ou DaVinci + Blender), utilise `type: \"window\"` avec `"
+            '"panels": [{...}, {...}]` pour montrer les DEUX outils dans la fenêtre macOS avec leurs vraies captures et icônes !\n'
+            "- S'il y a 4 outils/éléments, mets les 4 dans `cards4.data.items` (grille 2×2). Ne force JAMAIS `targets: [\"Claude\", \"ChatGPT\"]` ni `metric_label` s'ils ne sont pas dans le sujet !\n"
+            "- Si le PDF donne des noms de prononciation phonétique (ex: `Fotopéa`), utilise TOUJOURS l'orthographe normale (`Photopea`, `DaVinci`, `Blender`) dans `display` et `tts`."
             if has_user_script
-            else "- Types obligatoires dans l'ordre (`s01..s08`) : `s01`: `hook` (avec `hook_question`, `badge_text`, `left_title`, `left_sub`, `right_title`, `right_lines`, `old_value`, `new_value`, `counter_label`), `s02`: `cards4` (3 items + `targets`), `s03`: `limitation` (`struck_label`, `before_title`, `processor_label`, `processor_sub`, `after_title`, `badge_text`), `s04`: `window` (`url` GitHub/site si pertinent, `repo_title`, `badge_text`, `rail_step: 1`), `s05`: `terminal` (`command`, `output`, `chips`, `rail_step: 2`), `s06`: `big_stat` (`table_title`, `left_title`, `left_value`, `left_sub`, `right_title`, `right_value`, `right_sub`, `rail_step: 2`), `s07`: `grid` (`code_lines`, `badge_text`, `rail_step: 3`), `s08`: `outro` (`cta_keyword`, `dm1`, `dm2`)."
+            else "- Structure recommandée (`s01..s08`) : `s01` `hook` (avec `hook_question`, `badge_text`, `left_title`, `right_title`, `right_lines` ou `right_icon_indices`, `old_value`, `new_value`, `counter_label`), `s02` `cards4`, `s03` `limitation`, `s04` `window`, `s05` `checklist`, `s06` `callout` ou `big_stat`, `s07` `grid` ou `terminal`, `s08` `outro` (`cta_keyword`, `dm1`, `dm2`)."
         )
         context_block = (
-            f"MODE : TUTO OUTIL / SCRIPT STYLE @GREGOIRE.LA (BLUEPRINT + AVATAR CHIBI + PILULES INDIGO)\n"
+            f"MODE : TUTO / EXPLICATIF STYLE @GREGOIRE.LA (BLUEPRINT + AVATAR CHIBI + PILULES INDIGO)\n"
             f"Sujet / Outil demandé : « {topic_label} ».\n"
             "CONSIGNES DU FORMAT `chibi` :\n"
-            "- Tutoiement dynamique, phrases orales rapides et concrètes (8 à 22 mots par scène).\n"
-            "- DANS `display`, encadre 1 à 2 mots ou expressions clés par scène avec des accolades `{...}` (ex: `{gratuit}`, `{open source}`, `{50 dossiers}`, `{DOC}`) pour faire popper les badges indigo !\n"
+            "- Tutoiement dynamique, phrases orales rapides et concrètes (8 à 24 mots par scène).\n"
+            "- DANS `display`, encadre 1 à 2 mots ou expressions clés par scène avec des accolades `{...}` (ex: `{gratuit}`, `{open source}`, `{0 €}`, `{ADOBE}`) pour faire popper les badges indigo !\n"
             f"{chibi_scene_rule}\n"
-            "- Varie les poses Chibi dans `data.chibi_pose` (`present`, `stop`, `magnifier`, `shock`, `wink`, `point`) selon l'émotion de la phrase.\n"
-            "- Dans `s01.data.rail_labels`, mets 3 labels très courts (ex: [\"l'outil\", \"la démo\", \"en action\"])."
+            "- Respecte STRICTEMENT les champs `data` du catalogue `chibi` ci-dessous et n'invente JAMAIS aucune donnée hors-sujet (ni Claude/ChatGPT, ni PDF, ni 84 000/80 000, ni `DOC`).\n"
+            "- Varie les poses Chibi dans `data.chibi_pose` (`present`, `stop`, `magnifier`, `shock`, `wink`, `point`) et définis `s01.data.rail_labels` (3 labels courts) + `data.rail_step` (0..3)."
         )
     elif mode == "story3d":
         topic_label = selected_topic or "Que se passe-t-il si tu débranches Internet pendant 24 heures ?"
@@ -729,11 +859,12 @@ def generate_storyboard(
             for ic in user_icons
         ) or "Aucune icône."
         extra_directives.append(
-            "MÉDIAS RÉELS ENVOYÉS PAR L'UTILISATEUR (TU LES VOIS EN IMAGES CI-JOINTES) :\n"
+            "MÉDIAS RÉELS ENVOYÉS PAR L'UTILISATEUR (TU LES VOIS TOUS EN IMAGES CI-JOINTES) :\n"
             f"Captures d'écran disponibles :\n{ss_desc}\n"
             f"Icônes / logos disponibles :\n{ic_desc}\n"
-            "UTILISATION OBLIGATOIRE : place chaque capture pertinente via `data.screenshot_index` (1..N) sur les scènes `window` (ou `hook` / `grid` / `big_stat`), "
-            "et associe les icônes sur les items de `cards4` via `user_icon_index` (1..M) !"
+            "UTILISATION OBLIGATOIRE ET PRÉCISE : inspecte visuellement CHAQUE image ci-jointe !\n"
+            "- Utilise les numéros `CAPTURE #1..N` dans `data.screenshot_index` (ou `panels[i].screenshot_index`) sur la scène du logiciel exact montré par la capture.\n"
+            "- Utilise les numéros `ICÔNE #1..M` dans `icon_index`, `user_icon_index`, `left_icon_index`, `right_icon_indices`, `flow_icons`, ou `panels[i].icon_index` selon l'outil correspondant !"
         )
     if reference_spec:
         extra_directives.append(
@@ -746,6 +877,8 @@ def generate_storyboard(
     directives_block = ("\n\n" + "\n\n".join(extra_directives)) if extra_directives else ""
     media_parts = _build_vision_asset_parts(user_screenshots, user_icons) + _build_pdf_parts(user_pdfs)
 
+    scene_guide = CHIBI_SCENE_CATALOG_GUIDE if mode == "chibi" else SCENE_CATALOG_GUIDE
+
     prompt = f"""Tu es le scénariste et directeur artistique de la chaîne « {brand['brand_name']} ».
 Crée un storyboard JSON complet pour une vidéo courte en français ({aspect_ratio}).
 
@@ -753,7 +886,7 @@ Crée un storyboard JSON complet pour une vidéo courte en français ({aspect_ra
 
 {PHONETIC_GUIDE}
 
-{SCENE_CATALOG_GUIDE}
+{scene_guide}
 
 FORMAT JSON EXACT ATTENDU :
 {{
@@ -858,6 +991,16 @@ def revise_storyboard(
         else f"L'utilisateur a regardé la v{storyboard.version} de la vidéo sur Telegram et demande ces modifications précises :"
     )
 
+    scene_guide = CHIBI_SCENE_CATALOG_GUIDE if storyboard.mode == "chibi" else SCENE_CATALOG_GUIDE
+    ctx_assets = storyboard.context_assets or {}
+    revise_media_parts = (
+        _build_vision_asset_parts(
+            list(ctx_assets.get("user_screenshots") or []),
+            list(ctx_assets.get("user_icons") or []),
+        )
+        + _build_pdf_parts(list(ctx_assets.get("user_pdfs") or []))
+    )
+
     prompt = f"""Tu es le monteur vidéo de « {brand['brand_name']} ».
 {role_intro}
 
@@ -869,10 +1012,10 @@ STORYBOARD ACTUEL (JSON) :
 
 {PHONETIC_GUIDE}
 
-{SCENE_CATALOG_GUIDE}
+{scene_guide}
 
 CONSIGNES :
-1. Applique EXACTEMENT les corrections demandées (raccourcir un label, fixer un tableau/barre, passer une requête en français, corriger emphasis_word, etc.).
+1. Applique EXACTEMENT les corrections demandées (raccourcir un label, fixer un tableau/barre, passer une requête en français, corriger les index CAPTURE # / ICÔNE #, supprimer toute donnée hors-sujet, etc.).
 2. Conserve les autres scènes intactes pour ne pas casser ce qui fonctionne déjà.
 3. Garde la dernière scène de type `outro` et un total de 6 à 14 scènes numérotées séquentiellement (`s01`, `s02`, ...).
 4. Garde `version` à {target_version}.
@@ -889,6 +1032,7 @@ CONSIGNES :
         enforce_brand_outro=(not touches_outro and storyboard.mode in ("news", "concept", "pop")),
         aspect_ratio=storyboard.aspect_ratio,
         context_assets=storyboard.context_assets,
+        media_parts=revise_media_parts or None,
     )
     updated.video_id = storyboard.video_id
     updated.version = target_version

@@ -179,7 +179,9 @@ async function tgApi(env, method, body) {
 }
 
 async function tgSend(env, text, extra = {}) {
-  const safeText = String(text || "").slice(0, 4000);
+  const safeText = String(text || "")
+    .replace(/<br\s*\/?>/gi, "\n")
+    .slice(0, 4000);
   const res = await tgApi(env, "sendMessage", {
     chat_id: env.TELEGRAM_CHAT_ID,
     text: safeText,
@@ -342,7 +344,7 @@ async function listProjectAssets(env, chatId) {
     }
   }
   parsed.sort((a, b) => Number(a.ts || 0) - Number(b.ts || 0));
-  return parsed.slice(0, 12);
+  return parsed.slice(0, 16);
 }
 
 async function clearProject(env, chatId) {
@@ -801,12 +803,12 @@ RÈGLES D'OR DE DÉCISION :
 FORMAT DE RÉPONSE JSON STRICT UNIQUEMENT :
 {
   "action": "chat" | "update_project" | "launch_generate" | "analyze_reference" | "revise_video" | "publish_video" | "reject_video" | "check_status" | "show_menu" | "clear_project",
-  "reply_html": "Réponse claire et chaleureuse en français (HTML Telegram simple : <b>, <i>, <code> uniquement).",
+  "reply_html": "Réponse claire et chaleureuse en français (HTML Telegram simple : <b>, <i>, <code> et retours à la ligne \\n uniquement ; JAMAIS de <br>).",
   "updates": {
     "mode": "news|concept|chibi|story3d|pop|docu|saas|montage|null",
     "aspect": "9:16|16:9|null",
     "topic": "court sujet si nouveau, sinon null",
-    "user_script": "script complet fourni par l'utilisateur s'il vient d'en envoyer un, sinon null",
+    "user_script": "UNIQUEMENT si l'utilisateur a collé le script texte directement dans le message ; si un PDF/DOCX/TXT est joint sans script collé dans le texte, mets STRICTEMENT null (n'invente JAMAIS '[Contenu extrait du PDF ...]').",
     "creative_notes": "consignes créatives / liberté d'animation exprimées par l'utilisateur, sinon null",
     "feedback_text": "uniquement pour revise_video",
     "video_id": "uniquement pour revise/publish/reject"
@@ -857,7 +859,10 @@ FORMAT DE RÉPONSE JSON STRICT UNIQUEMENT :
   if (upd.aspect === "16:9" || upd.aspect === "9:16") project.aspect = upd.aspect;
   if (upd.topic) project.topic = String(upd.topic).trim();
   if (upd.user_script) {
-    project.user_script = String(upd.user_script).trim();
+    const cleanScript = String(upd.user_script).trim();
+    if (!/^\[.*(?:pdf|document|extrait|script|fichier).*\]$/i.test(cleanScript)) {
+      project.user_script = cleanScript;
+    }
   } else if (att.rawText && (att.rawText.length >= 220 || att.rawText.split("\n").length >= 3) && decision.action === "update_project") {
     project.user_script = att.rawText;
   }
@@ -1140,6 +1145,10 @@ async function handleCallback(cq, env) {
 function classifyAssetKind(filename, caption, mime, width, height) {
   const hint = `${filename || ""} ${caption || ""}`.toLowerCase();
   if (/(icon|icône|icone|logo|badge|picto|emoji|avatar)/.test(hint)) return "icon";
+  if (width > 0 && height > 0) {
+    const ratio = width / height;
+    if (Math.max(width, height) <= 640 && ratio >= 0.85 && ratio <= 1.18) return "icon";
+  }
   if (mime === "image/png" && width > 0 && height > 0 && width <= 512 && height <= 512) return "icon";
   return "screenshot";
 }
