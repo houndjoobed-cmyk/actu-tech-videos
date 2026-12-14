@@ -784,6 +784,37 @@
         ],
         "mean_volume_db": -17.2
       }
+    },
+    {
+      "video_id": "20261214-170000-rag",
+      "mode": "concept",
+      "topic": "C'est quoi le RAG pour connecter une IA à tes documents",
+      "title": "C'est quoi le RAG pour connecter l'IA à tes documents ? #Shorts",
+      "version": 1,
+      "status": "pending_approval",
+      "created_at": "2026-12-14T17:00:00.000000+00:00",
+      "updated_at": "2026-12-14T16:34:01.026061+00:00",
+      "topic_id": "rag-ai",
+      "stats": {
+        "duration_sec": 30.07,
+        "size_mb": 1.92,
+        "frames": 902,
+        "elapsed_sec": 62.2,
+        "tts_engine": "edge-tts (fr-FR-RemyMultilingualNeural)",
+        "render_engine": "html-gsap-concept",
+        "qa_sheet_path": "/home/circleci/project/output/qa_sheet.jpg"
+      },
+      "qa": {
+        "passed": true,
+        "score": 10,
+        "auto_retried": false,
+        "auto_fixed": [
+          "s04: search_query anglais/vide '' → 'POURQUOI ÇA MARCHE'"
+        ],
+        "blocking": [],
+        "warnings": [],
+        "mean_volume_db": -17.3
+      }
     }
   ]
 }
