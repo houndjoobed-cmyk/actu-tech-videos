@@ -444,7 +444,7 @@ Inspecte attentivement cette planche contact contenant 1 image par scène (dans 
 MANIFESTE DES SCÈNES :
 {json.dumps(manifest, ensure_ascii=False, indent=2)}
 
-VÉRIFIE CES 8 POINTS STRICTS :
+VÉRIFIE CES 9 POINTS STRICTS :
 1. Texte tronqué ou coupé par « … » à l'intérieur d'un titre, d'une fiche Dossier, d'une carte ou de la barre de recherche.
 2. Mot d'emphase rouge isolé absurde ou mot-outil vide (ex: « ne », « le », « de » en géant au centre) ou doublon exact titre+mot.
 3. Graphique vide ou incomplet (ex: barre unique sans valeurs ni comparaison dans ranking_bars).
@@ -453,6 +453,7 @@ VÉRIFIE CES 8 POINTS STRICTS :
 6. Chevauchement illisible ou contraste texte/fond cassé (texte blanc sur fond crème, etc.).
 7. Faute d'orthographe ou écriture phonétique ridicule (ex: « Guitte-Heub », « Clôde » à l'écran).
 8. Écran noir/cassé ou deux scènes consécutives visuellement identiques.
+9. Texte positif barré par erreur en rouge (ex: « 100 % LÉGAL » ou « GRATUIT » rayé en rouge), ou fenêtre logicielle blanche quasi vide avec une icône éclair générique sans capture ni sous-titre.
 
 CONVENTIONS NORMALES DE LA CHARTE (NE PAS SIGNALER COMME ANOMALIE) :
 - Les sous-titres tout en bas s'affichent dynamiquement par tranches de 2 à 3 mots parlés (c'est NORMAL sur une capture fixe qu'une phrase ne soit pas complète tout en bas).
@@ -484,6 +485,12 @@ RÉPONDS STRICTEMENT EN JSON :
                 temperature=0.1,
             ),
             retries=2,
+            preferred_models=[
+                "gemini-3.5-flash",
+                "gemini-3.5-flash-lite",
+                "gemini-3.1-flash-lite",
+                "gemini-3-flash-preview",
+            ],
         )
         parsed = _extract_json(resp.text or "{}")
         blocking = [str(x).strip() for x in (parsed.get("blocking_issues") or []) if str(x).strip()]

@@ -44,6 +44,8 @@ _KNOWN_TARGET_LOGOS = {
     "photoshop": "adobephotoshop",
     "premiere": "adobepremierepro",
     "illustrator": "adobeillustrator",
+    "after effects": "adobeaftereffects",
+    "aftereffects": "adobeaftereffects",
     "figma": "figma",
     "github": "github",
     "notion": "notion",
@@ -52,6 +54,24 @@ _KNOWN_TARGET_LOGOS = {
     "blender": "blender",
     "inkscape": "inkscape",
     "davinci": "davinciresolve",
+    "photopea": "photopea",
+    "gimp": "gimp",
+    "krita": "krita",
+    "canva": "canva",
+    "obsidian": "obsidian",
+    "vscode": "visualstudiocode",
+    "cursor": "cursor",
+    "n8n": "n8n",
+    "make": "make",
+    "perplexity": "perplexity",
+    "gemini": "googlegemini",
+    "mistral": "mistralai",
+    "deepseek": "deepseek",
+    "obs": "obsstudio",
+    "kdenlive": "kdenlive",
+    "audacity": "audacity",
+    "libreoffice": "libreoffice",
+    "linux": "linux",
 }
 
 
@@ -358,7 +378,9 @@ def build_chibi_html(
             left_title = html.escape(left_title_raw[:26])
             left_sub = html.escape(str(d.get("left_sub") or "")[:30])
             left_badge = html.escape(str(d.get("left_badge") or "")[:22])
-            left_ic_uri = _pick_asset_uri(d.get("left_icon_index") or d.get("icon_index"), icon_uris)
+            left_ic_uri = _pick_asset_uri(d.get("left_icon_index") or d.get("icon_index"), icon_uris) or _target_logo_uri(
+                f"{left_title_raw} {hook_q}"
+            )
             left_svg_fb = _SVG_PDF if "pdf" in left_title_raw.lower() else _SVG_LOCK
             left_ic_html = _icon_img(left_ic_uri, 72, left_svg_fb)
 
@@ -623,7 +645,6 @@ def build_chibi_html(
   }})();""")
 
         elif st == "limitation":
-            struck = html.escape(str(d.get("struck_label") or d.get("bad_label") or title_str or "Ancienne méthode")[:38])
             btag_raw = str(d.get("badge_text") or "")[:40]
             btag = html.escape(btag_raw)
             is_red_btag = (
@@ -637,6 +658,34 @@ def build_chibi_html(
             b_ic = _pick_asset_uri(d.get("before_icon_index"), icon_uris)
             a_ic = _pick_asset_uri(d.get("after_icon_index"), icon_uris)
             has_pair = bool(b_ic or a_ic or (d.get("before_title") and d.get("after_title")))
+            raw_struck = str(
+                d.get("struck_label")
+                or d.get("bad_label")
+                or (d.get("before_title") if has_pair else "")
+                or ""
+            ).strip()
+            if not raw_struck and title_str:
+                low_t = title_str.lower()
+                if not any(pos in low_t for pos in ("légal", "gratuit", "libre", "solution", "offre", "cadeau", "100 %")):
+                    raw_struck = title_str
+            struck = html.escape(raw_struck[:38])
+            struck_html = (
+                f"""    <div style="position:absolute; top:{top_strike_y}px; width:720px; text-align:center;">
+      <div class="white-card" id="{sid}-paid" style="display:inline-block; position:relative; padding:13px 28px; font-size:22px; font-weight:800; color:#57534E; white-space:nowrap;">
+        {struck}
+        <span id="{sid}-strike" style="position:absolute; left:14px; right:14px; top:51%; height:4.2px; background:#EF4444; border-radius:4px; transform:scaleX(0); transform-origin:left;"></span>
+      </div>
+    </div>"""
+                if struck
+                else ""
+            )
+            struck_js = (
+                f"""    master.fromTo('#{sid}-paid', {{ y: -16, opacity: 0 }}, {{ y: 0, opacity: 1, duration: 0.28 }}, s + 0.06);
+    master.to('#{sid}-strike', {{ scaleX: 1, duration: 0.34, ease: 'power2.out' }}, s + 0.36);"""
+                if struck
+                else ""
+            )
+            strike_ev = [(0.36, "marker", 0.48)] if struck else []
 
             if has_pipeline:
                 before_t = html.escape(str(d.get("before_title") or "AVANT")[:20])
@@ -652,12 +701,7 @@ def build_chibi_html(
                 )
                 scenes_html.append(f"""
   <section class="scene" id="scene-{sid}">
-    <div style="position:absolute; top:{top_strike_y}px; width:720px; text-align:center;">
-      <div class="white-card" id="{sid}-paid" style="display:inline-block; position:relative; padding:13px 30px; font-size:23px; font-weight:800; color:#57534E; white-space:nowrap;">
-        {struck}
-        <span id="{sid}-strike" style="position:absolute; left:14px; right:14px; top:51%; height:4.2px; background:#EF4444; border-radius:4px; transform:scaleX(0); transform-origin:left;"></span>
-      </div>
-    </div>
+{struck_html}
     <div style="position:absolute; top:226px; left:38px; width:644px; height:240px; display:flex; align-items:center; justify-content:space-between;">
       <svg style="position:absolute; inset:0; width:644px; height:240px; pointer-events:none; z-index:0;" viewBox="0 0 644 240" fill="none">
         <line id="{sid}-wi" x1="196" y1="120" x2="262" y2="120" stroke="#EF4444" stroke-width="3.5" stroke-dasharray="7 7"/>
@@ -680,12 +724,11 @@ def build_chibi_html(
     </div>
     {f'<div style="position:absolute; top:502px; width:720px; text-align:center;"><div class="{btag_cls}" id="{sid}-btag">{btag}</div></div>' if btag else ''}
   </section>""")
-                evs.extend([(0.36, "marker", 0.48), (1.20, "ding", 0.40)])
+                evs.extend([*strike_ev, (1.20, "ding", 0.40)])
                 js_bind_blocks.append(f"""
   (function() {{
     const s = {sc_start:.4f}, e = {sc_end:.4f};
-    master.fromTo('#{sid}-paid', {{ y: -18, opacity: 0 }}, {{ y: 0, opacity: 1, duration: 0.28 }}, s + 0.06);
-    master.to('#{sid}-strike', {{ scaleX: 1, duration: 0.34, ease: 'power2.out' }}, s + 0.36);
+{struck_js}
     master.fromTo('#{sid}-messy', {{ x: -26, opacity: 0 }}, {{ x: 0, opacity: 1, duration: 0.28 }}, s + 0.50);
     master.fromTo('#{sid}-fun', {{ scale: 0.72, opacity: 0 }}, {{ scale: 1, opacity: 1, duration: 0.32, ease: 'back.out(1.8)' }}, s + 0.78);
     master.fromTo('#{sid}-clean', {{ x: 26, opacity: 0 }}, {{ x: 0, opacity: 1, duration: 0.32, ease: 'back.out(1.6)' }}, s + 1.12);
@@ -707,12 +750,7 @@ def build_chibi_html(
                 a_ic_html = _icon_img(a_ic, 74, _SVG_SHIELD)
                 scenes_html.append(f"""
   <section class="scene" id="scene-{sid}">
-    <div style="position:absolute; top:{top_strike_y}px; width:720px; text-align:center;">
-      <div class="white-card" id="{sid}-paid" style="display:inline-block; position:relative; padding:13px 28px; font-size:22px; font-weight:800; color:#57534E; white-space:nowrap;">
-        {struck}
-        <span id="{sid}-strike" style="position:absolute; left:14px; right:14px; top:51%; height:4.2px; background:#EF4444; border-radius:4px; transform:scaleX(0); transform-origin:left;"></span>
-      </div>
-    </div>
+{struck_html}
     <div style="position:absolute; top:226px; left:48px; width:624px; display:flex; align-items:center; justify-content:space-between;">
       <div class="white-card" id="{sid}-messy" style="width:258px; padding:24px 18px; border:1.8px solid #FECACA; display:flex; flex-direction:column; align-items:center; gap:10px; text-align:center;">
         {b_ic_html}
@@ -728,12 +766,11 @@ def build_chibi_html(
     </div>
     {f'<div style="position:absolute; top:516px; width:720px; text-align:center;"><div class="{btag_cls}" id="{sid}-btag">{btag}</div></div>' if btag else ''}
   </section>""")
-                evs.extend([(0.36, "marker", 0.48), (1.05, "ding", 0.40)])
+                evs.extend([*strike_ev, (1.05, "ding", 0.40)])
                 js_bind_blocks.append(f"""
   (function() {{
     const s = {sc_start:.4f};
-    master.fromTo('#{sid}-paid', {{ y: -16, opacity: 0 }}, {{ y: 0, opacity: 1, duration: 0.28 }}, s + 0.06);
-    master.to('#{sid}-strike', {{ scaleX: 1, duration: 0.34, ease: 'power2.out' }}, s + 0.36);
+{struck_js}
     master.fromTo('#{sid}-messy', {{ x: -24, opacity: 0 }}, {{ x: 0, opacity: 1, duration: 0.30 }}, s + 0.46);
     master.fromTo('#{sid}-fun', {{ scale: 0.5, opacity: 0 }}, {{ scale: 1, opacity: 1, duration: 0.26, ease: 'back.out(1.8)' }}, s + 0.72);
     master.fromTo('#{sid}-clean', {{ x: 24, opacity: 0 }}, {{ x: 0, opacity: 1, duration: 0.30, ease: 'back.out(1.6)' }}, s + 0.90);
@@ -748,12 +785,7 @@ def build_chibi_html(
                 card_sub = html.escape(str(d.get("card_sub") or d.get("good_value") or (sub_rows[0] if sub_rows else ""))[:52])
                 scenes_html.append(f"""
   <section class="scene" id="scene-{sid}">
-    <div style="position:absolute; top:{top_strike_y}px; width:720px; text-align:center;">
-      <div class="white-card" id="{sid}-paid" style="display:inline-block; position:relative; padding:13px 28px; font-size:22px; font-weight:800; color:#57534E; white-space:nowrap;">
-        {struck}
-        <span id="{sid}-strike" style="position:absolute; left:14px; right:14px; top:51%; height:4.2px; background:#EF4444; border-radius:4px; transform:scaleX(0); transform-origin:left;"></span>
-      </div>
-    </div>
+{struck_html}
     <div class="white-card" id="{sid}-focus" style="position:absolute; top:220px; left:72px; width:576px; padding:30px 28px; border:1.8px solid #FECACA; display:flex; flex-direction:column; align-items:center; gap:14px; text-align:center;">
       <div style="width:112px;height:112px;border-radius:24px;background:#FEF2F2;display:flex;align-items:center;justify-content:center;">{focus_ic_html}</div>
       <div style="font-size:26px; font-weight:900; color:#161615;">{card_t}</div>
@@ -761,12 +793,11 @@ def build_chibi_html(
     </div>
     {f'<div style="position:absolute; top:522px; width:720px; text-align:center;"><div class="{btag_cls}" id="{sid}-btag">{btag}</div></div>' if btag else ''}
   </section>""")
-                evs.extend([(0.36, "marker", 0.48), (1.05, "ui_pop", 0.38)])
+                evs.extend([*strike_ev, (1.05, "ui_pop", 0.38)])
                 js_bind_blocks.append(f"""
   (function() {{
     const s = {sc_start:.4f};
-    master.fromTo('#{sid}-paid', {{ y: -16, opacity: 0 }}, {{ y: 0, opacity: 1, duration: 0.28 }}, s + 0.06);
-    master.to('#{sid}-strike', {{ scaleX: 1, duration: 0.34, ease: 'power2.out' }}, s + 0.36);
+{struck_js}
     master.fromTo('#{sid}-focus', {{ y: 26, scale: 0.92, opacity: 0 }}, {{ y: 0, scale: 1, opacity: 1, duration: 0.34, ease: 'back.out(1.6)' }}, s + 0.56);
     master.fromTo('#{sid}-btag', {{ scale: 0.6, opacity: 0 }}, {{ scale: 1, opacity: 1, duration: 0.28, ease: 'back.out(1.9)' }}, s + 1.05);
   }})();""")
@@ -805,7 +836,7 @@ def build_chibi_html(
                 clean_url = p_url.replace("https://", "").replace("http://", "").strip()
                 bar_lbl = (p_title or clean_url or sc.kicker or title_str or "Aperçu")[:42]
                 p_badge = str(ps.get("badge_text") or d.get("badge_text") or "100 % gratuit")[:40]
-                p_ic_uri = _pick_asset_uri(ps.get("icon_index"), icon_uris)
+                p_ic_uri = _pick_asset_uri(ps.get("icon_index"), icon_uris) or _target_logo_uri(f"{p_title} {bar_lbl}")
                 panel_meta_js.append({"bar": bar_lbl, "badge": p_badge})
 
                 if p_shot:
@@ -824,8 +855,11 @@ def build_chibi_html(
                     )
                 else:
                     ic_big = _icon_img(p_ic_uri, 86, _SVG_NEUTRAL_ICONS[p_idx % len(_SVG_NEUTRAL_ICONS)])
-                    p_sub = html.escape(str(ps.get("subtitle") or "")[:58])
                     raw_tags = ps.get("tags") if isinstance(ps.get("tags"), list) else []
+                    p_sub_raw = str(ps.get("subtitle") or "").strip()
+                    if not p_sub_raw and not raw_tags and p_badge:
+                        p_sub_raw = p_badge
+                    p_sub = html.escape(p_sub_raw[:58])
                     tags_html = "".join(
                         f'<span style="background:#EEF2FF; color:#4F46E5; padding:6px 14px; border-radius:99px; font-weight:800; font-size:15px;">{html.escape(str(tg)[:18])}</span>'
                         for tg in raw_tags[:3]

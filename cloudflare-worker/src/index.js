@@ -328,6 +328,7 @@ async function handleBriefRoutes(request, env, url) {
           mode: String(body.mode || ""),
           title: String(body.title || ""),
           source_brief_id: sourceBriefId,
+          assets_count: Number(body.assets_count || 0),
           scenes_summary: scenesSummary,
           updated_at: new Date().toISOString(),
         }),
@@ -1045,11 +1046,10 @@ async function callGeminiBrain(env, systemPrompt, history, userTurn) {
     new Set(
       [
         envModel,
-        "gemini-3-flash-preview",
         "gemini-3.5-flash-lite",
         "gemini-3.1-flash-lite",
-        "gemini-4-hydrogen",
-        "gemini-3.1-pro-preview",
+        "gemini-3.5-flash",
+        "gemini-3-flash-preview",
       ].filter(Boolean)
     )
   );
@@ -1170,6 +1170,7 @@ async function runBrainAgent(env, chatId, att, modeHint = "", replyCtx = null) {
         video_id: lastVideo.video_id,
         mode: lastVideo.mode,
         title: lastVideo.title,
+        assets_count: Number(lastVideo.assets_count || 0),
         scenes_summary: lastVideo.scenes_summary || [],
       })
     : "aucune vidéo récente enregistrée";
@@ -1311,7 +1312,9 @@ FORMAT DE RÉPONSE JSON STRICT UNIQUEMENT :
   const upd = decision.updates || {};
   let curProject = project;
   let curAssets = assets;
-  if (upd.reset_previous_dossier === true) {
+  const hasRecentAssets = assets.some((a) => Date.now() - Number(a.ts || 0) < 30 * 60 * 1000);
+  const assetsWaitingForScript = assets.length > 0 && !project.user_script && !(project.script_docs || []).length;
+  if (upd.reset_previous_dossier === true && !hasRecentAssets && !assetsWaitingForScript) {
     const keepMsgId = att.mediaFileId ? att.msgId : null;
     await clearProject(env, chatId, false, keepMsgId);
     const nextMode = upd.mode && MODE_META[upd.mode] ? upd.mode : project.mode || modeHint || "";
@@ -1429,7 +1432,33 @@ FORMAT DE RÉPONSE JSON STRICT UNIQUEMENT :
     await saveRevSession(env, chatId, revSession);
     await clearProject(env, chatId, false);
     const latestAssets = await listRevAssets(env, chatId);
-    const outMsg = summarizeRevSessionHtml(revSession, latestAssets);
+    let srcAssetsCount = -1;
+    if (env.BOT_STATE) {
+      const srcId = String((await env.BOT_STATE.get(`video_brief:${vid}`)) || lastVideo?.source_brief_id || "").trim();
+      if (srcId) {
+        const rawSrc = await env.BOT_STATE.get(`brief:${srcId}`);
+        if (rawSrc) {
+          try {
+            const parsedSrc = JSON.parse(rawSrc);
+            if (Array.isArray(parsedSrc?.assets)) srcAssetsCount = parsedSrc.assets.length;
+          } catch {}
+        }
+      }
+      if (srcAssetsCount < 0 && lastVideo?.video_id === vid && typeof lastVideo.assets_count === "number") {
+        srcAssetsCount = lastVideo.assets_count;
+      }
+    }
+    let outMsg = summarizeRevSessionHtml(revSession, latestAssets);
+    if (
+      srcAssetsCount === 0 &&
+      latestAssets.length === 0 &&
+      /(capture|ic[ôo]ne|logo|image|photo|m[ée]dia)/i.test(textCandidate)
+    ) {
+      outMsg =
+        `⚠️ <b>Attention :</b> la vidéo d'origine a été générée avec <b>0 capture et 0 icône</b> dans son dossier ! ` +
+        `Envoie d'abord tes captures 📸 et icônes dans un nouveau projet (clique <b>🎬 Menu Formats</b> → envoie l'album + le PDF) pour que le studio puisse les intégrer.\n\n` +
+        outMsg;
+    }
     await appendChatHistory(env, chatId, "assistant", outMsg);
     await tgSend(env, outMsg, { reply_markup: buildRevSessionKeyboard() });
     return;
@@ -1979,15 +2008,21 @@ async function handleMessage(msg, env) {
     }
     const project = await getProject(env, chatId);
     const assets = await listProjectAssets(env, chatId);
+    const nShotsAlb = assets.filter((a) => a.kind !== "icon").length;
+    const nIconsAlb = assets.filter((a) => a.kind === "icon").length;
+    await appendChatHistory(
+      env,
+      chatId,
+      "user",
+      `[Album photo reçu dans le dossier : ${nShotsAlb} capture(s), ${nIconsAlb} icône(s)${rawText ? ` • légende: ${rawText}` : ""}]`
+    );
     if (rawText && rawText.length >= 40) {
       await runBrainAgent(env, chatId, { ...att, rawText, mediaFileId: "" }, "", replyCtx);
       return;
     }
-    await tgSend(
-      env,
-      `📸 <b>Album bien ajouté au dossier !</b>\n\n${summarizeProjectHtml(project, assets)}\n\nTu peux ajouter ton script, des notes créatives ou cliquer sur <b>🚀 Lancer</b>.`,
-      { reply_markup: buildProjectKeyboard(project, assets) }
-    );
+    const albOut = `📸 <b>Album bien ajouté au dossier !</b>\n\n${summarizeProjectHtml(project, assets)}\n\nTu peux ajouter ton script, des notes créatives ou cliquer sur <b>🚀 Lancer</b>.`;
+    await appendChatHistory(env, chatId, "assistant", albOut);
+    await tgSend(env, albOut, { reply_markup: buildProjectKeyboard(project, assets) });
     return;
   }
 

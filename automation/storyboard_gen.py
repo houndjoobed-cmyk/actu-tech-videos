@@ -141,6 +141,7 @@ Note : si l'utilisateur a fourni des icônes (`ICÔNE #1..M`) ou captures (`CAPT
 CHIBI_SCENE_CATALOG_GUIDE = """
 CATALOGUE STRICT DES SCÈNES POUR LE MODE `chibi` (Blueprint + Avatar Chibi + Pilules Indigo) :
 IMPORTANT : utilise UNIQUEMENT ces champs dans `data` ! N'invente JAMAIS de marques ou chiffres absents du sujet/script (jamais de « Claude », « ChatGPT », « document-brut.pdf », « 84 000 », « 80 000 » ou « DOC » s'ils ne sont pas dans le script).
+- N'inclus `icon_index`, `left_icon_index`, `right_icon_indices`, `user_icon_index`, `flow_icons` ou `screenshot_index` QUE si des icônes / captures réelles sont listées dans le brief ; s'il y a 0 image fournie, laisse ces champs absents et renseigne `subtitle` + `tags` / `right_lines`.
 Sur chaque scène `s01..sNN`, tu peux définir :
 - `"chibi_pose"`: `""` (masqué sur `s01` hook) ou `"present" | "stop" | "magnifier" | "shock" | "wink" | "point"`
 - `"rail_step"`: `0` (masqué), `1`, `2` ou `3` (doit correspondre aux 3 labels de `s01.data.rail_labels`)
@@ -324,15 +325,23 @@ def _call_gemini_with_retry(
     contents: Any,
     config: types.GenerateContentConfig,
     retries: int = 2,
+    preferred_models: list[str] | None = None,
 ) -> Any:
-    models: list[str] = [DEFAULT_MODEL]
-    for extra in os.environ.get("GEMINI_FALLBACK_MODELS", "").split(","):
-        m = extra.strip()
-        if m and m not in models:
-            models.append(m)
+    models: list[str] = []
+    if preferred_models:
+        for pm in preferred_models:
+            m = str(pm or "").strip()
+            if m and m not in models:
+                models.append(m)
+    else:
+        models.append(DEFAULT_MODEL)
+        for extra in os.environ.get("GEMINI_FALLBACK_MODELS", "").split(","):
+            m = extra.strip()
+            if m and m not in models:
+                models.append(m)
     for fb in (
         "gemini-4-hydrogen",
-        "gemini-3.1-pro-preview",
+        "gemini-3.5-flash",
         "gemini-3-flash-preview",
         "gemini-3.5-flash-lite",
         "gemini-3.1-flash-lite",
