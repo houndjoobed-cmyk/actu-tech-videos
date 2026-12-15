@@ -867,6 +867,36 @@
         "mean_volume_db": -17.3
       },
       "last_feedback": "Tu n’as pas utilisé les capture et les icône."
+    },
+    {
+      "video_id": "20261215-adobe-free-chibi",
+      "mode": "chibi",
+      "topic": "Remplacer la suite Adobe gratuitement",
+      "title": "Remplacer la suite Adobe GRATUITEMENT ! 🎨 #Shorts",
+      "version": 1,
+      "status": "pending_approval",
+      "created_at": "2026-12-15T05:36:45.949463+00:00",
+      "updated_at": "2026-12-15T05:40:31.035382+00:00",
+      "stats": {
+        "duration_sec": 31.27,
+        "size_mb": 4.47,
+        "frames": 937,
+        "elapsed_sec": 46.7,
+        "tts_engine": "edge-tts (fr-FR-RemyMultilingualNeural)",
+        "render_engine": "html-gsap-chibi",
+        "qa_sheet_path": "/home/circleci/project/output/qa_sheet.jpg"
+      },
+      "qa": {
+        "passed": true,
+        "score": 10,
+        "auto_retried": false,
+        "auto_fixed": [],
+        "blocking": [],
+        "warnings": [
+          "Les scènes s04 et s05 affichent correctement un panneau unique de la fenêtre multi-panneaux conformément aux conventions normales de la charte."
+        ],
+        "mean_volume_db": -17.3
+      }
     }
   ]
 }
