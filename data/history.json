@@ -947,6 +947,39 @@
         "warnings": [],
         "mean_volume_db": -17.3
       }
+    },
+    {
+      "video_id": "20261215-m365-spoofing-flaw",
+      "mode": "news",
+      "topic": "Faille Microsoft 365 et usurpation de 100 marques",
+      "title": "Microsoft 365 : Faille critique et usurpation de 100 marques ! #Shorts",
+      "version": 1,
+      "status": "pending_approval",
+      "created_at": "2026-12-15T09:00:00+00:00",
+      "updated_at": "2026-12-15T09:06:09.434123+00:00",
+      "stats": {
+        "duration_sec": 39.7,
+        "size_mb": 2.7,
+        "frames": 1191,
+        "elapsed_sec": 72.6,
+        "tts_engine": "edge-tts (fr-FR-HenriNeural)",
+        "render_engine": "html-gsap-news",
+        "qa_sheet_path": "/home/circleci/project/output/qa_sheet.jpg"
+      },
+      "qa": {
+        "passed": true,
+        "score": 10,
+        "auto_retried": false,
+        "auto_fixed": [
+          "s01: emphasis_word '(vide)' → 'cybersécurité'",
+          "s06: emphasis_word '(vide)' → 'recommandations'"
+        ],
+        "blocking": [],
+        "warnings": [
+          "La cohérence visuelle et typographique est respectée sur l'ensemble des 7 scènes."
+        ],
+        "mean_volume_db": -17.3
+      }
     }
   ]
 }
