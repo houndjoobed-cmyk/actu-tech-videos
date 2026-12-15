@@ -2591,10 +2591,14 @@ async function handleMessage(msg, env) {
     if (att.rushFileId) project.rush_file_id = att.rushFileId;
     if (att.rushUrl && mode === "montage") project.rush_url = att.rushUrl;
 
-    if (!arg && !att.docFileId && !att.voiceFileId && !att.mediaFileId && !att.rushFileId && !projectHasLaunchableContent(project, assets) && mode !== "news") {
+    if (!arg && !att.docFileId && !att.voiceFileId && !att.mediaFileId && !att.rushFileId) {
       await saveProject(env, chatId, project);
       const meta = MODE_META[mode];
-      await tgSend(env, `${meta.icon} <b>Format sélectionné : ${escapeHtml(meta.label)}</b>\n\n${meta.need}`, {
+      const hasData = projectHasLaunchableContent(project, assets);
+      const body = hasData
+        ? `${meta.icon} <b>Format basculé sur : ${escapeHtml(meta.label)}</b>\nTon script et tes médias sont conservés !\n\n${summarizeProjectHtml(project, assets)}`
+        : `${meta.icon} <b>Format sélectionné : ${escapeHtml(meta.label)}</b>\n\n${meta.need}`;
+      await tgSend(env, body, {
         reply_markup: buildProjectKeyboard(project, assets),
       });
       return;
