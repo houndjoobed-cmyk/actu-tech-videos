@@ -1075,6 +1075,37 @@
         "warnings": [],
         "mean_volume_db": -17.3
       }
+    },
+    {
+      "video_id": "20261215-180000-con",
+      "mode": "concept",
+      "topic": "Différence entre chatbot IA classique et agent IA autonome",
+      "title": "Chatbot VS Agent IA : La vraie différence ! #Shorts",
+      "version": 1,
+      "status": "pending_approval",
+      "created_at": "2026-12-15T18:00:00.000000+00:00",
+      "updated_at": "2026-12-15T16:43:01.227871+00:00",
+      "topic_id": "ai-agents",
+      "stats": {
+        "duration_sec": 28.03,
+        "size_mb": 1.58,
+        "frames": 840,
+        "elapsed_sec": 56.0,
+        "tts_engine": "edge-tts (fr-FR-RemyMultilingualNeural)",
+        "render_engine": "html-gsap-concept",
+        "qa_sheet_path": "/home/circleci/project/output/qa_sheet.jpg"
+      },
+      "qa": {
+        "passed": true,
+        "score": 9,
+        "auto_retried": true,
+        "auto_fixed": [],
+        "blocking": [],
+        "warnings": [
+          "Le kicker de la scène s03 affiche '2 Fonctionnement' au lieu de '2 COMPARAISON' spécifié dans le manifeste, mais la lisibilité et le rendu visuel restent impeccables."
+        ],
+        "mean_volume_db": -17.3
+      }
     }
   ]
 }
