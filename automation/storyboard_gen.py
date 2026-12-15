@@ -320,12 +320,67 @@ def _is_transient_gemini_error(exc: Exception) -> bool:
     return any(m.lower() in msg.lower() for m in markers)
 
 
+def _parse_quota_error_meta(msg: str) -> tuple[int | None, int | None]:
+    """Extract daily quota limit and retry_delay_sec from a Gemini 429 error string."""
+    limit_val: int | None = None
+    m_lim = re.search(r"limit:\s*(\d+)", msg) or re.search(r'"quotaValue"\s*:\s*"(\d+)"', msg)
+    if m_lim:
+        try:
+            limit_val = int(m_lim.group(1))
+        except ValueError:
+            pass
+    retry_sec: int | None = None
+    m_del = re.search(r'"retryDelay"\s*:\s*"(\d+)s"', msg)
+    if m_del:
+        try:
+            retry_sec = int(m_del.group(1))
+        except ValueError:
+            pass
+    else:
+        m_hms = re.search(r"retry in\s+(?:(\d+)h)?(?:(\d+)m)?(?:(\d+(?:\.\d+)?)s)?", msg, re.IGNORECASE)
+        if m_hms and any(m_hms.groups()):
+            h = int(m_hms.group(1) or 0)
+            mi = int(m_hms.group(2) or 0)
+            sc = int(float(m_hms.group(3) or 0))
+            retry_sec = h * 3600 + mi * 60 + sc
+    return limit_val, retry_sec
+
+
+def _report_ai_usage_to_worker(events: list[dict[str, Any]]) -> None:
+    """Best-effort report of Gemini model usage/429 events to the Cloudflare Worker KV."""
+    if not events:
+        return
+    token = (
+        os.environ.get("IMAGE_API_SECRET", "").strip()
+        or os.environ.get("RUNNER_API_SECRET", "").strip()
+        or os.environ.get("TELEGRAM_WEBHOOK_SECRET", "").strip()
+    )
+    if not token:
+        return
+    base = (
+        os.environ.get("BRIEF_API_URL", "").strip()
+        or "https://actu-tech-telegram-webhook.houndjoobed.workers.dev/brief"
+    ).rstrip("/")
+    try:
+        import requests
+
+        requests.post(
+            f"{base}/ai-usage",
+            headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"},
+            json={"events": events},
+            timeout=6,
+        )
+    except Exception:
+        pass
+
+
 def _call_gemini_with_retry(
     client: genai.Client,
     contents: Any,
     config: types.GenerateContentConfig,
     retries: int = 2,
     preferred_models: list[str] | None = None,
+    role: str = "video",
 ) -> Any:
     models: list[str] = []
     if preferred_models:
@@ -351,6 +406,7 @@ def _call_gemini_with_retry(
 
     delays = [3, 8]
     last_exc: Exception | None = None
+    usage_events: list[dict[str, Any]] = []
 
     for idx, model_name in enumerate(models):
         max_attempts = max(1, min(2, retries))
@@ -360,11 +416,14 @@ def _call_gemini_with_retry(
                     f"[storyboard_gen] Calling {model_name} (attempt {attempt + 1}/{max_attempts})...",
                     flush=True,
                 )
-                return client.models.generate_content(
+                resp = client.models.generate_content(
                     model=model_name,
                     contents=contents,
                     config=config,
                 )
+                usage_events.append({"model": model_name, "role": role, "status": 200})
+                _report_ai_usage_to_worker(usage_events)
+                return resp
             except Exception as exc:
                 msg = str(exc)
                 last_exc = exc
@@ -377,6 +436,14 @@ def _call_gemini_with_retry(
                 if idx > 0 and ("404" in msg or "NOT_FOUND" in msg):
                     break
                 if _is_quota_error(exc):
+                    lim, retry_s = _parse_quota_error_meta(msg)
+                    usage_events.append({
+                        "model": model_name,
+                        "role": role,
+                        "status": 429,
+                        "limit": lim,
+                        "retry_delay_sec": retry_s,
+                    })
                     print(
                         f"[storyboard_gen] Quota exhausted on {model_name} (429), switching immediately...",
                         flush=True,
@@ -393,8 +460,10 @@ def _call_gemini_with_retry(
                     continue
                 if _is_transient_gemini_error(exc):
                     break
+                _report_ai_usage_to_worker(usage_events)
                 raise
 
+    _report_ai_usage_to_worker(usage_events)
     if last_exc is not None:
         raise last_exc
     raise RuntimeError("Aucun modèle Gemini disponible.")

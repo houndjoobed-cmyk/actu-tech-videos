@@ -22,13 +22,14 @@ const BOT_COMMANDS = [
   { command: "saas", description: "✨ Motion Design Produit / SaaS" },
   { command: "montage", description: "✂️ Studio Montage (Rush vidéo réel)" },
   { command: "status", description: "📊 Statut du pipeline cloud" },
+  { command: "usage", description: "🔋 Usage IA, quotas & modèle actif" },
   { command: "cancel", description: "❌ Vider le dossier / annuler" },
 ];
 
 const PERSISTENT_KEYBOARD = {
   keyboard: [
     [{ text: "🎬 Menu Formats" }, { text: "📦 Dossier en cours" }],
-    [{ text: "📊 Statut" }, { text: "❌ Annuler" }],
+    [{ text: "🔋 Usage IA" }, { text: "📊 Statut" }, { text: "❌ Annuler" }],
   ],
   resize_keyboard: true,
   is_persistent: true,
@@ -112,14 +113,18 @@ export default {
   },
 
   async scheduled(event, env, ctx) {
-    const mode = event.cron === "30 16 * * *" ? "concept" : "news";
     ctx.waitUntil(
       (async () => {
         try {
+          if (event.cron === "5 8 * * *") {
+            await handleDailyQuotaResetCron(env);
+            return;
+          }
+          const mode = event.cron === "30 16 * * *" ? "concept" : "news";
           await triggerGenerate(env, mode, {});
         } catch (err) {
           console.error("Scheduled error:", err);
-          await tgSend(env, `⚠️ Erreur planification (${mode}) : ${escapeHtml(String(err.message || err))}`);
+          await tgSend(env, `⚠️ Erreur planification (${event.cron || "?"}) : ${escapeHtml(String(err.message || err))}`);
         }
       })()
     );
@@ -213,7 +218,7 @@ async function transcribeVoiceInWorker(env, fileId) {
       const prompt =
         "Transcris fidèlement et mot à mot cette note vocale en français (instructions de montage ou modification vidéo). " +
         "Retourne uniquement la transcription brute, sans commentaire.";
-      for (const model of ["gemini-3-flash-preview", "gemini-3.5-flash-lite", "gemini-3.1-flash-lite"]) {
+      for (const model of ["gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemini-3.5-flash"]) {
         try {
           const resp = await fetch(
             `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`,
@@ -363,6 +368,16 @@ async function handleBriefRoutes(request, env, url) {
       );
     }
     return new Response(JSON.stringify({ ok: true }), {
+      status: 200,
+      headers: { "Content-Type": "application/json" },
+    });
+  }
+
+  if (path === "/brief/ai-usage" && request.method === "POST") {
+    const body = await request.json().catch(() => ({}));
+    const events = Array.isArray(body.events) ? body.events : [];
+    const state = await recordAiUsageEvents(env, events);
+    return new Response(JSON.stringify({ ok: Boolean(state), pt_date: state?.pt_date || null }), {
       status: 200,
       headers: { "Content-Type": "application/json" },
     });
@@ -771,11 +786,11 @@ function buildFormatMenuInline() {
 }
 
 async function sendMainMenu(env, customLead = "") {
-  const synced = env.BOT_STATE ? await env.BOT_STATE.get("menu_cmds_v2") : null;
+  const synced = env.BOT_STATE ? await env.BOT_STATE.get("menu_cmds_v3") : null;
   if (!synced) {
     const res = await tgApi(env, "setMyCommands", { commands: BOT_COMMANDS }).catch(() => null);
     if (res?.ok && env.BOT_STATE) {
-      await env.BOT_STATE.put("menu_cmds_v2", "1", { expirationTtl: 86400 });
+      await env.BOT_STATE.put("menu_cmds_v3", "1", { expirationTtl: 86400 });
     }
   }
   await tgSend(
@@ -1037,6 +1052,399 @@ function extractJsonObject(raw) {
   return JSON.parse(txt);
 }
 
+/* ==================== AI Usage & Quota Monitoring ==================== */
+
+const AI_MODELS_CATALOG = [
+  { id: "gemini-4-hydrogen", label: "Gemini 4 Hydrogen", role: "Vidéo #1", defaultLimit: 20 },
+  { id: "gemini-3.5-flash", label: "Gemini 3.5 Flash", role: "Vidéo #2 / QA #1", defaultLimit: null },
+  { id: "gemini-3-flash-preview", label: "Gemini 3 Flash", role: "Vidéo #3", defaultLimit: 20 },
+  { id: "gemini-3.5-flash-lite", label: "Gemini 3.5 Flash-Lite", role: "Chat #1 / Relais", defaultLimit: null },
+  { id: "gemini-3.1-flash-lite", label: "Gemini 3.1 Flash-Lite", role: "Chat #2 / Relais", defaultLimit: null },
+];
+const VIDEO_MODEL_CHAIN = [
+  "gemini-4-hydrogen",
+  "gemini-3.5-flash",
+  "gemini-3-flash-preview",
+  "gemini-3.5-flash-lite",
+  "gemini-3.1-flash-lite",
+];
+const QA_MODEL_CHAIN = [
+  "gemini-3.5-flash",
+  "gemini-3.5-flash-lite",
+  "gemini-3.1-flash-lite",
+  "gemini-3-flash-preview",
+];
+const CHAT_MODEL_CHAIN = [
+  "gemini-3.5-flash-lite",
+  "gemini-3.1-flash-lite",
+  "gemini-3.5-flash",
+  "gemini-3-flash-preview",
+];
+
+function getPacificQuotaWindow(now = new Date()) {
+  const ptDate = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "America/Los_Angeles",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).format(now);
+  const parts = new Intl.DateTimeFormat("en-US", {
+    timeZone: "America/Los_Angeles",
+    hour12: false,
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+  }).formatToParts(now);
+  const byType = Object.fromEntries(parts.map((p) => [p.type, Number(p.value || 0)]));
+  const secElapsed = ((byType.hour % 24) * 3600) + (byType.minute * 60) + byType.second;
+  const secLeft = Math.max(60, 86400 - secElapsed);
+  const resetDate = new Date(now.getTime() + secLeft * 1000);
+  const resetParis = new Intl.DateTimeFormat("fr-FR", {
+    timeZone: "Europe/Paris",
+    hour: "2-digit",
+    minute: "2-digit",
+  }).format(resetDate);
+  const hLeft = Math.floor(secLeft / 3600);
+  const mLeft = Math.floor((secLeft % 3600) / 60);
+  const countdown = hLeft > 0 ? `${hLeft}h ${String(mLeft).padStart(2, "0")}m` : `${mLeft} min`;
+  return { ptDate, secLeft, resetIso: resetDate.toISOString(), resetParis, countdown };
+}
+
+function emptyAiUsageState(ptDate) {
+  return {
+    pt_date: ptDate,
+    models: {},
+    last_video_model: "",
+    last_video_at: "",
+    last_qa_model: "",
+    last_qa_at: "",
+    last_chat_model: "",
+    last_chat_at: "",
+    last_probe_at: "",
+    updated_at: new Date().toISOString(),
+  };
+}
+
+async function getAiUsageState(env, now = new Date()) {
+  const { ptDate } = getPacificQuotaWindow(now);
+  if (!env.BOT_STATE) return emptyAiUsageState(ptDate);
+  const raw = await env.BOT_STATE.get(`ai_usage:${ptDate}`);
+  if (!raw) return emptyAiUsageState(ptDate);
+  try {
+    return { ...emptyAiUsageState(ptDate), ...JSON.parse(raw), pt_date: ptDate };
+  } catch {
+    return emptyAiUsageState(ptDate);
+  }
+}
+
+function parseGoogleQuotaError(rawText) {
+  const txt = String(rawText || "");
+  const mLim = txt.match(/limit:\s*(\d+)/i) || txt.match(/"quotaValue"\s*:\s*"(\d+)"/i);
+  const limit = mLim ? Number(mLim[1]) : null;
+  let retryDelaySec = null;
+  const mDel = txt.match(/"retryDelay"\s*:\s*"(\d+)s"/i);
+  if (mDel) {
+    retryDelaySec = Number(mDel[1]);
+  } else {
+    const mHms = txt.match(/retry in\s+(?:(\d+)h)?(?:(\d+)m)?(?:(\d+(?:\.\d+)?)s)?/i);
+    if (mHms && (mHms[1] || mHms[2] || mHms[3])) {
+      retryDelaySec =
+        Number(mHms[1] || 0) * 3600 + Number(mHms[2] || 0) * 60 + Math.floor(Number(mHms[3] || 0));
+    }
+  }
+  return { limit, retryDelaySec };
+}
+
+async function recordAiUsageEvents(env, events, now = new Date()) {
+  if (!env.BOT_STATE || !Array.isArray(events) || !events.length) return null;
+  const win = getPacificQuotaWindow(now);
+  const state = await getAiUsageState(env, now);
+  const nowIso = now.toISOString();
+
+  for (const ev of events) {
+    const model = String(ev?.model || "").trim();
+    if (!model) continue;
+    const role = String(ev?.role || "chat").trim();
+    const status = Number(ev?.status || 0);
+    const prev = state.models[model] || {
+      requests: 0,
+      ok: 0,
+      errors_429: 0,
+      limit: null,
+      exhausted: false,
+      retry_at: "",
+      last_status: 0,
+      last_used_at: "",
+    };
+    prev.requests += 1;
+    prev.last_status = status;
+    prev.last_used_at = nowIso;
+    if (ev?.limit !== null && ev?.limit !== undefined && !Number.isNaN(Number(ev.limit))) {
+      prev.limit = Number(ev.limit);
+    }
+    if (status === 200) {
+      prev.ok += 1;
+      prev.exhausted = false;
+      prev.retry_at = "";
+      if (role === "video") {
+        state.last_video_model = model;
+        state.last_video_at = nowIso;
+      } else if (role === "qa") {
+        state.last_qa_model = model;
+        state.last_qa_at = nowIso;
+      } else if (role === "chat") {
+        state.last_chat_model = model;
+        state.last_chat_at = nowIso;
+      }
+      if (role === "probe") state.last_probe_at = nowIso;
+    } else if (status === 429) {
+      prev.errors_429 += 1;
+      prev.exhausted = true;
+      const delaySec = Number(ev?.retry_delay_sec || 0);
+      prev.retry_at =
+        delaySec > 0 ? new Date(now.getTime() + delaySec * 1000).toISOString() : win.resetIso;
+      if (role === "probe") state.last_probe_at = nowIso;
+    }
+    state.models[model] = prev;
+  }
+
+  state.updated_at = nowIso;
+  await env.BOT_STATE.put(`ai_usage:${win.ptDate}`, JSON.stringify(state), { expirationTtl: 172800 });
+  return state;
+}
+
+function pickActiveModel(state, chain, nowMs = Date.now()) {
+  const modelsMap = state?.models || {};
+  for (const id of chain) {
+    const rec = modelsMap[id];
+    const isBlocked =
+      rec &&
+      rec.exhausted &&
+      (!rec.retry_at || Date.parse(rec.retry_at) > nowMs);
+    if (!isBlocked) return id;
+  }
+  return chain[chain.length - 1];
+}
+
+async function probeGeminiModel(apiKey, modelId) {
+  try {
+    const resp = await fetch(
+      `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(modelId)}:generateContent?key=${encodeURIComponent(apiKey)}`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        signal: AbortSignal.timeout(12000),
+        body: JSON.stringify({
+          contents: [{ role: "user", parts: [{ text: "OK" }] }],
+          generationConfig: { maxOutputTokens: 2, temperature: 0 },
+        }),
+      }
+    );
+    if (resp.ok) {
+      return { model: modelId, role: "probe", status: 200 };
+    }
+    const errTxt = await resp.text().catch(() => "");
+    if (resp.status === 429) {
+      const parsed = parseGoogleQuotaError(errTxt);
+      return {
+        model: modelId,
+        role: "probe",
+        status: 429,
+        limit: parsed.limit,
+        retry_delay_sec: parsed.retryDelaySec,
+      };
+    }
+    return { model: modelId, role: "probe", status: resp.status };
+  } catch {
+    return { model: modelId, role: "probe", status: 0 };
+  }
+}
+
+function formatParisTime(iso) {
+  if (!iso) return "";
+  try {
+    return new Intl.DateTimeFormat("fr-FR", {
+      timeZone: "Europe/Paris",
+      hour: "2-digit",
+      minute: "2-digit",
+    }).format(new Date(iso));
+  } catch {
+    return "";
+  }
+}
+
+function buildUsageBar(used, limit) {
+  if (!limit || limit <= 0) return "";
+  const pct = Math.min(1, Math.max(0, used / limit));
+  const filled = Math.round(pct * 8);
+  return ` [${"▓".repeat(filled)}${"░".repeat(8 - filled)}]`;
+}
+
+function formatUsageDashboardHtml(state, env, now = new Date()) {
+  const win = getPacificQuotaWindow(now);
+  const nowMs = now.getTime();
+  const activeVideo = pickActiveModel(state, VIDEO_MODEL_CHAIN, nowMs);
+  const activeQa = pickActiveModel(state, QA_MODEL_CHAIN, nowMs);
+  const activeChat = String(env.GEMINI_MODEL || "").trim() || pickActiveModel(state, CHAT_MODEL_CHAIN, nowMs);
+
+  const lines = [
+    `🔋 <b>Usage IA & Modèles actifs</b>`,
+    `📅 Fenêtre quota : <code>${escapeHtml(win.ptDate)}</code> (PT)`,
+    ``,
+    `⚡ <b>En place en ce moment :</b>`,
+    `• 🎬 Vidéo : <code>${escapeHtml(activeVideo)}</code>`,
+    `• 👁️ Vision QA : <code>${escapeHtml(activeQa)}</code>`,
+    `• 💬 Chat Telegram : <code>${escapeHtml(activeChat)}</code>`,
+    ``,
+    `📊 <b>État & compteur du jour :</b>`,
+  ];
+
+  for (const spec of AI_MODELS_CATALOG) {
+    const rec = state?.models?.[spec.id] || {};
+    const okCount = Number(rec.ok || 0);
+    const reqCount = Number(rec.requests || 0);
+    const lim = rec.limit !== undefined && rec.limit !== null ? Number(rec.limit) : spec.defaultLimit;
+    const blocked = rec.exhausted && (!rec.retry_at || Date.parse(rec.retry_at) > nowMs);
+    let badge = "🟢 Dispo";
+    if (blocked) {
+      let remTxt = win.countdown;
+      if (rec.retry_at) {
+        const diffMs = Math.max(60000, Date.parse(rec.retry_at) - nowMs);
+        const h = Math.floor(diffMs / 3600000);
+        const m = Math.floor((diffMs % 3600000) / 60000);
+        remTxt = h > 0 ? `${h}h ${String(m).padStart(2, "0")}m` : `${m}m`;
+      }
+      badge = `🔴 Épuisé (reset ${remTxt})`;
+    } else if (lim && okCount >= Math.max(1, lim - 3)) {
+      badge = "🟠 Presque plein";
+    }
+    const countTxt = lim ? `${okCount}/${lim} req${buildUsageBar(okCount, lim)}` : `${reqCount} req`;
+    lines.push(`• <b>${escapeHtml(spec.label)}</b> (${escapeHtml(spec.role)}) : ${badge} • <code>${countTxt}</code>`);
+  }
+
+  const histLines = [];
+  if (state?.last_video_model) {
+    histLines.push(`• Dernière vidéo : <code>${escapeHtml(state.last_video_model)}</code> (${formatParisTime(state.last_video_at)})`);
+  }
+  if (state?.last_qa_model) {
+    histLines.push(`• Dernier QA : <code>${escapeHtml(state.last_qa_model)}</code> (${formatParisTime(state.last_qa_at)})`);
+  }
+  if (state?.last_chat_model) {
+    histLines.push(`• Dernier chat : <code>${escapeHtml(state.last_chat_model)}</code> (${formatParisTime(state.last_chat_at)})`);
+  }
+  if (histLines.length) {
+    lines.push("", "🕒 <b>Derniers appels enregistrés :</b>", ...histLines);
+  }
+
+  lines.push(
+    "",
+    `🔄 <b>Renouvellement :</b> dans <b>${escapeHtml(win.countdown)}</b> (~${escapeHtml(win.resetParis)} heure de Paris)`,
+    `🔔 Vérification automatique chaque matin à <b>09h05</b>.`
+  );
+  if (state?.last_probe_at) {
+    lines.push(`🧪 <i>Dernier test API en direct : ${formatParisTime(state.last_probe_at)}</i>`);
+  }
+  return lines.join("\n");
+}
+
+function buildUsageKeyboard() {
+  return {
+    inline_keyboard: [
+      [
+        { text: "🔄 Actualiser", callback_data: "usage_refresh" },
+        { text: "🧪 Tester API en direct", callback_data: "usage_probe" },
+      ],
+    ],
+  };
+}
+
+async function handleUsageMenu(env, editMessageId = null) {
+  const state = await getAiUsageState(env);
+  const text = formatUsageDashboardHtml(state, env);
+  const markup = buildUsageKeyboard();
+  if (editMessageId) {
+    await tgApi(env, "editMessageText", {
+      chat_id: env.TELEGRAM_CHAT_ID,
+      message_id: editMessageId,
+      text,
+      parse_mode: "HTML",
+      disable_web_page_preview: true,
+      reply_markup: markup,
+    }).catch(() => {});
+    return;
+  }
+  await tgSend(env, text, { reply_markup: markup });
+}
+
+async function handleLiveUsageProbe(env, editMessageId = null) {
+  const apiKey = String(env.GEMINI_API_KEY || "").trim();
+  if (!apiKey) {
+    await tgSend(env, "⚠️ Clé <code>GEMINI_API_KEY</code> absente sur le Worker.");
+    return;
+  }
+  const targets = ["gemini-4-hydrogen", "gemini-3.5-flash", "gemini-3-flash-preview", "gemini-3.5-flash-lite"];
+  const results = await Promise.all(targets.map((m) => probeGeminiModel(apiKey, m)));
+  const validEvents = results.filter((r) => r.status === 200 || r.status === 429);
+  if (validEvents.length) {
+    await recordAiUsageEvents(env, validEvents);
+  }
+  await handleUsageMenu(env, editMessageId);
+}
+
+async function handleDailyQuotaResetCron(env) {
+  const apiKey = String(env.GEMINI_API_KEY || "").trim();
+  if (!apiKey) return;
+  const primary = await probeGeminiModel(apiKey, "gemini-4-hydrogen");
+  const events = primary.status === 200 || primary.status === 429 ? [primary] : [];
+  if (primary.status === 429) {
+    const sec = await probeGeminiModel(apiKey, "gemini-3.5-flash");
+    if (sec.status === 200 || sec.status === 429) events.push(sec);
+  }
+  const state = (events.length ? await recordAiUsageEvents(env, events) : null) || (await getAiUsageState(env));
+  const activeVideo = pickActiveModel(state, VIDEO_MODEL_CHAIN);
+  const activeQa = pickActiveModel(state, QA_MODEL_CHAIN);
+  const activeChat = pickActiveModel(state, CHAT_MODEL_CHAIN);
+
+  if (primary.status === 200) {
+    const rec = state?.models?.["gemini-4-hydrogen"] || {};
+    const lim = Number(rec.limit || 20);
+    const used = Number(rec.ok || 1);
+    const rem = Math.max(0, lim - used);
+    await tgSend(
+      env,
+      `🔋 <b>Quotas Gemini renouvelés !</b>\n\n` +
+        `• 🎬 Modèle vidéo actif : <code>${escapeHtml(activeVideo)}</code> ✅ (${rem}/${lim} restants)\n` +
+        `• 👁️ Vision QA : <code>${escapeHtml(activeQa)}</code>\n` +
+        `• 💬 Chat Telegram : <code>${escapeHtml(activeChat)}</code>\n\n` +
+        `Le studio est à 100 % de sa qualité pour tes vidéos du jour !`,
+      {
+        reply_markup: {
+          inline_keyboard: [[{ text: "🔋 Voir Usage IA", callback_data: "usage_menu" }]],
+        },
+      }
+    );
+  } else {
+    const win = getPacificQuotaWindow();
+    await tgSend(
+      env,
+      `⏳ <b>Quotas Gemini pas encore réinitialisés</b>\n\n` +
+        `• <code>gemini-4-hydrogen</code> : HTTP ${primary.status || "?"}\n` +
+        `• 🎬 Relais actif maintenant : <code>${escapeHtml(activeVideo)}</code>\n` +
+        `• 🔄 Reset estimé dans : <b>${escapeHtml(win.countdown)}</b> (~${escapeHtml(win.resetParis)})`,
+      {
+        reply_markup: {
+          inline_keyboard: [
+            [
+              { text: "🔋 Voir Usage IA", callback_data: "usage_menu" },
+              { text: "🧪 Re-tester", callback_data: "usage_probe" },
+            ],
+          ],
+        },
+      }
+    );
+  }
+}
+
 async function callGeminiBrain(env, systemPrompt, history, userTurn) {
   const apiKey = String(env.GEMINI_API_KEY || "").trim();
   if (!apiKey) return null;
@@ -1062,6 +1470,7 @@ async function callGeminiBrain(env, systemPrompt, history, userTurn) {
   }
   contents.push({ role: "user", parts: [{ text: userTurn }] });
 
+  const usageEvents = [];
   for (const model of models) {
     try {
       const resp = await fetch(
@@ -1080,7 +1489,20 @@ async function callGeminiBrain(env, systemPrompt, history, userTurn) {
           }),
         }
       );
-      if (!resp.ok) continue;
+      if (!resp.ok) {
+        if (resp.status === 429) {
+          const errTxt = await resp.text().catch(() => "");
+          const parsed = parseGoogleQuotaError(errTxt);
+          usageEvents.push({
+            model,
+            role: "chat",
+            status: 429,
+            limit: parsed.limit,
+            retry_delay_sec: parsed.retryDelaySec,
+          });
+        }
+        continue;
+      }
       const data = await resp.json();
       const parts = data?.candidates?.[0]?.content?.parts || [];
       const text = parts
@@ -1088,10 +1510,17 @@ async function callGeminiBrain(env, systemPrompt, history, userTurn) {
         .map((p) => p.text)
         .join("")
         .trim();
-      if (text) return extractJsonObject(text);
+      if (text) {
+        usageEvents.push({ model, role: "chat", status: 200 });
+        await recordAiUsageEvents(env, usageEvents).catch(() => {});
+        return extractJsonObject(text);
+      }
     } catch {
       // try next model
     }
+  }
+  if (usageEvents.length) {
+    await recordAiUsageEvents(env, usageEvents).catch(() => {});
   }
   return null;
 }
@@ -1224,11 +1653,11 @@ RÈGLES D'OR DE DÉCISION (RÉFLÉCHIS AVANT D'AGIR) :
    - N'utilise JAMAIS \`"prepare_revision"\` ou \`"revise_video"\` pour un message qui parle de TikTok, YouTube, Instagram, Facebook, des brouillons ou d'un problème de publication !
    - Utilise \`replied_video_id\` si présent, sinon \`lastVideo.video_id\`.
 6. "publish_video" / "reject_video" : UNIQUEMENT sur ordre explicite de publier/renvoyer ou rejeter une vidéo (« publie », « renvoie », « poste », « envoie sur TikTok »). Ne choisis JAMAIS \`"publish_video"\` si l'utilisateur dit simplement « Je n'ai rien reçu » ou demande pourquoi ! Si l'utilisateur demande d'envoyer UNIQUEMENT sur un ou quelques réseaux (ex: "renvoie uniquement sur TikTok", "envoie sur TikTok seulement"), renseigne \`updates.platforms\` (ex: \`"tiktok"\` ou \`"tiktok,instagram"\`) pour ne pas republier en double sur les autres réseaux déjà publiés !
-7. "check_status" / "show_menu" / "clear_project" : statut CircleCI, menu visuel, ou vider le dossier.
+7. "check_status" / "check_usage" / "show_menu" / "clear_project" : statut CircleCI, usage/quotas/modèle IA actif ("quel modèle est actif ?", "quotas", "usage"), menu visuel, ou vider le dossier.
 
 FORMAT DE RÉPONSE JSON STRICT UNIQUEMENT :
 {
-  "action": "chat" | "update_project" | "launch_generate" | "analyze_reference" | "prepare_revision" | "revise_video" | "publish_video" | "reject_video" | "check_status" | "show_menu" | "clear_project",
+  "action": "chat" | "update_project" | "launch_generate" | "analyze_reference" | "prepare_revision" | "revise_video" | "publish_video" | "reject_video" | "check_status" | "check_usage" | "show_menu" | "clear_project",
   "reply_html": "Réponse intelligente, précise et chaleureuse en français (HTML Telegram simple : <b>, <i>, <code> et \\n uniquement ; JAMAIS de <br>).",
   "updates": {
     "reset_previous_dossier": false,
@@ -1389,6 +1818,11 @@ FORMAT DE RÉPONSE JSON STRICT UNIQUEMENT :
 
   if (act === "check_status") {
     await handleStatus(env);
+    return;
+  }
+
+  if (act === "check_usage") {
+    await handleUsageMenu(env);
     return;
   }
 
@@ -1676,6 +2110,24 @@ async function handleCallback(cq, env) {
     return;
   }
 
+  if (data === "usage_menu") {
+    await tgApi(env, "answerCallbackQuery", { callback_query_id: cq.id, text: "Chargement Usage IA…" });
+    await handleUsageMenu(env);
+    return;
+  }
+
+  if (data === "usage_refresh") {
+    await tgApi(env, "answerCallbackQuery", { callback_query_id: cq.id, text: "Compteurs actualisés !" });
+    await handleUsageMenu(env, cq.message?.message_id);
+    return;
+  }
+
+  if (data === "usage_probe") {
+    await tgApi(env, "answerCallbackQuery", { callback_query_id: cq.id, text: "Test API Gemini en cours…" });
+    await handleLiveUsageProbe(env, cq.message?.message_id);
+    return;
+  }
+
   if (data === "w_cancel" || data === "p_reset") {
     await clearProject(env, chatId, true);
     await tgApi(env, "answerCallbackQuery", { callback_query_id: cq.id, text: "Dossier vidé." });
@@ -1898,8 +2350,9 @@ async function handleMessage(msg, env) {
   }
 
   const isGlobalNavOrFormatCmd =
-    /^\/(start|menu|help|status|new_news|news|new_concept|concept|chibi|story3d|pop|docu|saas|montage)\b/i.test(rawText) ||
+    /^\/(start|menu|help|status|usage|new_news|news|new_concept|concept|chibi|story3d|pop|docu|saas|montage)\b/i.test(rawText) ||
     rawText === "🎬 Menu Formats" ||
+    rawText === "🔋 Usage IA" ||
     rawText === "📊 Statut";
 
   // Active screenshot/multimedia revision session (isolated from asset:<chatId>:*)
@@ -2033,6 +2486,11 @@ async function handleMessage(msg, env) {
 
   if (/^\/status\b/i.test(rawText) || rawText === "📊 Statut") {
     await handleStatus(env);
+    return;
+  }
+
+  if (/^\/usage\b/i.test(rawText) || rawText === "🔋 Usage IA") {
+    await handleUsageMenu(env);
     return;
   }
 

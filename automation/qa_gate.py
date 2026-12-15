@@ -491,6 +491,7 @@ RÉPONDS STRICTEMENT EN JSON :
                 "gemini-3.1-flash-lite",
                 "gemini-3-flash-preview",
             ],
+            role="qa",
         )
         parsed = _extract_json(resp.text or "{}")
         blocking = [str(x).strip() for x in (parsed.get("blocking_issues") or []) if str(x).strip()]
