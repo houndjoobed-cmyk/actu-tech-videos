@@ -874,9 +874,9 @@
       "topic": "Remplacer la suite Adobe gratuitement",
       "title": "Remplacer la suite Adobe GRATUITEMENT ! 🎨 #Shorts",
       "version": 1,
-      "status": "pending_approval",
+      "status": "published",
       "created_at": "2026-12-15T05:36:45.949463+00:00",
-      "updated_at": "2026-12-15T05:40:31.035382+00:00",
+      "updated_at": "2026-12-15T05:56:50.919701+00:00",
       "stats": {
         "duration_sec": 31.27,
         "size_mb": 4.47,
@@ -896,6 +896,30 @@
           "Les scènes s04 et s05 affichent correctement un panneau unique de la fenêtre multi-panneaux conformément aux conventions normales de la charte."
         ],
         "mean_volume_db": -17.3
+      },
+      "publish_results": {
+        "youtube": {
+          "status": "published",
+          "id": "5k9N67pjHA8",
+          "url": "https://youtube.com/shorts/5k9N67pjHA8"
+        },
+        "facebook": {
+          "status": "published",
+          "id": "1202266142337643",
+          "url": "https://www.facebook.com/reel/1202266142337643"
+        },
+        "instagram": {
+          "status": "published",
+          "id": "18100924898659837"
+        },
+        "tiktok": {
+          "status": "processing_tiktok",
+          "id": "v_inbox_file~v2.7719405080642111510",
+          "tiktok_status": "PROCESSING_UPLOAD",
+          "uploaded_bytes": 4683000,
+          "file_size": 4683000,
+          "mode": "inbox"
+        }
       }
     }
   ]
