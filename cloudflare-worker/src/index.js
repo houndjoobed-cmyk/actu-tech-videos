@@ -836,6 +836,59 @@ async function triggerCircleCi(env, parameters) {
   return res.json();
 }
 
+async function cancelRunningCircleCiWorkflows(env) {
+  if (!isCircleCiEnabled(env)) {
+    return { cancelled: [], checked: 0, error: "CircleCI non configuré" };
+  }
+  const slug = String(env.CIRCLECI_PROJECT_SLUG || "").trim();
+  const token = String(env.CIRCLECI_TOKEN || "").trim();
+  const headers = {
+    "Circle-Token": token,
+    Accept: "application/json",
+    "User-Agent": "actu-tech-telegram-worker",
+  };
+  try {
+    const pRes = await fetch(`https://circleci.com/api/v2/project/${slug}/pipeline`, {
+      headers,
+      signal: AbortSignal.timeout(10000),
+    });
+    if (!pRes.ok) {
+      return { cancelled: [], checked: 0, error: `HTTP ${pRes.status}` };
+    }
+    const pJson = await pRes.json();
+    const cutoff = Date.now() - 45 * 60 * 1000;
+    const recent = (pJson.items || [])
+      .filter((p) => !p.created_at || Date.parse(p.created_at) >= cutoff)
+      .slice(0, 6);
+
+    const cancelled = [];
+    for (const pipe of recent) {
+      const wfRes = await fetch(`https://circleci.com/api/v2/pipeline/${pipe.id}/workflow`, {
+        headers,
+        signal: AbortSignal.timeout(10000),
+      });
+      if (!wfRes.ok) continue;
+      const wfJson = await wfRes.json();
+      for (const wf of wfJson.items || []) {
+        const st = String(wf.status || "").toLowerCase();
+        if (st === "running" || st === "on_hold" || st === "failing" || st === "not_run") {
+          const cRes = await fetch(`https://circleci.com/api/v2/workflow/${wf.id}/cancel`, {
+            method: "POST",
+            headers,
+            signal: AbortSignal.timeout(10000),
+          });
+          if (cRes.ok || cRes.status === 202) {
+            cancelled.push({ id: wf.id, name: wf.name || "workflow", number: pipe.number || null });
+          }
+        }
+      }
+    }
+    return { cancelled, checked: recent.length };
+  } catch (err) {
+    return { cancelled: [], checked: 0, error: String(err?.message || err).slice(0, 140) };
+  }
+}
+
 async function createBriefAndTriggerGenerate(env, chatId, project, assets) {
   const mode = project.mode && MODE_META[project.mode] ? project.mode : "chibi";
   const aspect = project.aspect || (mode === "saas" ? "16:9" : "9:16");
@@ -1663,7 +1716,7 @@ RÈGLES D'OR DE DÉCISION (RÉFLÉCHIS AVANT D'AGIR) :
    - N'utilise JAMAIS \`"prepare_revision"\` ou \`"revise_video"\` quand l'utilisateur envoie un document script (PDF/DOCX/TXT) ou colle un nouveau script complet : c'est TOUJOURS un nouveau projet (\`"update_project"\`).
    - Utilise \`replied_video_id\` si présent, sinon \`lastVideo.video_id\`.
 6. "publish_video" / "reject_video" : UNIQUEMENT sur ordre explicite de publier/renvoyer ou rejeter une vidéo (« publie », « renvoie », « poste », « envoie sur TikTok »). Ne choisis JAMAIS \`"publish_video"\` si l'utilisateur dit simplement « Je n'ai rien reçu » ou demande pourquoi ! Si l'utilisateur demande d'envoyer UNIQUEMENT sur un ou quelques réseaux (ex: "renvoie uniquement sur TikTok", "envoie sur TikTok seulement"), renseigne \`updates.platforms\` (ex: \`"tiktok"\` ou \`"tiktok,instagram"\`) pour ne pas republier en double sur les autres réseaux déjà publiés !
-7. "check_status" / "check_usage" / "show_menu" / "clear_project" : statut CircleCI, usage/quotas/modèle IA actif ("quel modèle est actif ?", "quotas", "usage"), menu visuel, ou vider le dossier.
+7. "check_status" / "check_usage" / "show_menu" / "clear_project" : statut CircleCI, usage/quotas/modèle IA actif ("quel modèle est actif ?", "quotas", "usage"), menu visuel, ou annuler/stopper la génération en cours et vider le dossier.
 
 FORMAT DE RÉPONSE JSON STRICT UNIQUEMENT :
 {
@@ -1841,8 +1894,14 @@ FORMAT DE RÉPONSE JSON STRICT UNIQUEMENT :
   }
 
   if (act === "clear_project") {
+    await clearRevSession(env, chatId);
     await clearProject(env, chatId, true);
-    const outMsg = reply || "🧹 Dossier vidé ! Dis-moi quand tu veux démarrer un nouveau projet.";
+    const stopRes = await cancelRunningCircleCiWorkflows(env);
+    let outMsg = reply || "🧹 Dossier vidé ! Dis-moi quand tu veux démarrer un nouveau projet.";
+    if (stopRes.cancelled.length > 0) {
+      const list = stopRes.cancelled.map((w) => `#${w.number || "?"} (${escapeHtml(w.name)})`).join(", ");
+      outMsg = `🛑 <b>Production stoppée sur CircleCI</b> (${list}) et dossier vidé !\n\n${outMsg}`;
+    }
     await appendChatHistory(env, chatId, "assistant", outMsg);
     await tgSend(env, outMsg, { reply_markup: PERSISTENT_KEYBOARD });
     return;
@@ -2378,7 +2437,27 @@ async function handleMessage(msg, env) {
   if (/^\/cancel\b/i.test(rawText) || rawText === "❌ Annuler") {
     await clearRevSession(env, chatId);
     await clearProject(env, chatId, true);
-    await tgSend(env, "🧹 Dossier vidé et demande annulée. Quand tu es prêt, envoie ton message ou clique <b>🎬 Menu Formats</b>.");
+    const stopRes = await cancelRunningCircleCiWorkflows(env);
+    if (stopRes.cancelled.length > 0) {
+      const list = stopRes.cancelled.map((w) => `#${w.number || "?"} (${escapeHtml(w.name)})`).join(", ");
+      await tgSend(
+        env,
+        `🛑 <b>Production stoppée sur CircleCI</b> (${list}) et dossier vidé !\nQuand tu es prêt, clique sur <b>🎬 Menu Formats</b>.`,
+        { reply_markup: PERSISTENT_KEYBOARD }
+      );
+    } else if (stopRes.error) {
+      await tgSend(
+        env,
+        `🧹 Dossier vidé. ⚠️ Impossible de contacter CircleCI pour vérifier les tâches en cours (${escapeHtml(stopRes.error)}).`,
+        { reply_markup: PERSISTENT_KEYBOARD }
+      );
+    } else {
+      await tgSend(
+        env,
+        "🧹 Dossier vidé et demande annulée (aucune production en cours sur CircleCI). Quand tu es prêt, clique sur <b>🎬 Menu Formats</b>.",
+        { reply_markup: PERSISTENT_KEYBOARD }
+      );
+    }
     return;
   }
 
@@ -2556,12 +2635,6 @@ async function handleMessage(msg, env) {
     const launched = await createBriefAndTriggerGenerate(env, chatId, project, assets);
     const meta = MODE_META[launched.mode] || { icon: "🎬", label: launched.mode };
     await tgSend(env, `${meta.icon} Génération <b>${escapeHtml(meta.label)}</b> lancée (${launched.brief.assets.length} média(s)).\n⏳ Suivi ci-dessous.`);
-    return;
-  }
-
-  if (/^\/cancel\b/i.test(rawText) || rawText === "❌ Annuler") {
-    await clearProject(env, chatId, true);
-    await tgSend(env, "🧹 Dossier vidé et demande annulée. Quand tu es prêt, envoie ton message ou clique <b>🎬 Menu Formats</b>.");
     return;
   }
 
