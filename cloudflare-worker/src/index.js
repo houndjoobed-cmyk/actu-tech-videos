@@ -545,7 +545,9 @@ async function getChatHistory(env, chatId) {
   if (!raw) return [];
   try {
     const arr = JSON.parse(raw);
-    return Array.isArray(arr) ? arr.slice(-20) : [];
+    if (!Array.isArray(arr)) return [];
+    const cutoff = Date.now() - 3 * 60 * 60 * 1000;
+    return arr.filter((h) => !h?.ts || Number(h.ts) >= cutoff).slice(-20);
   } catch {
     return [];
   }
@@ -879,6 +881,7 @@ async function createBriefAndTriggerGenerate(env, chatId, project, assets) {
     aspect,
   });
 
+  await clearRevSession(env, chatId);
   await clearProject(env, chatId, false);
   return { briefId, mode, aspect, brief };
 }
@@ -1562,6 +1565,12 @@ function hasExplicitRejectIntent(text) {
   return /\b(rejet\w*|supprim\w*|effac\w*|jette\w*|poubelle|annul\w*)\b/i.test(t);
 }
 
+function hasExplicitRevisionIntent(text) {
+  const t = String(text || "").trim();
+  if (!t) return false;
+  return /\b(modifi\w*|corrig\w*|refai\w*|reprend\w*|chang\w*|remplac\w*|supprim\w*|enl[èe]v\w*|pas bon|erreur|rat[ée]|oubli[ée]|sc[èe]ne\s*\d+)\b/i.test(t);
+}
+
 async function runBrainAgent(env, chatId, att, modeHint = "", replyCtx = null) {
   await tgApi(env, "sendChatAction", { chat_id: chatId, action: "typing" }).catch(() => {});
 
@@ -1651,6 +1660,7 @@ RÈGLES D'OR DE DÉCISION (RÉFLÉCHIS AVANT D'AGIR) :
    - UNIQUEMENT quand l'utilisateur demande réellement de modifier le CONTENU, les VISUELS, les LOGOS, les TEXTES, les SCÈNES ou l'AUDIO d'une vidéo existante (ex. "ajoute le logo ChatGPT à côté de Claude sur la première scène", "change le titre", "corrige la scène 4", avec ou sans captures d'écran annotées).
    - Préfère \`"prepare_revision"\` s'il pourrait ajouter des captures ou préciser sa demande (sauf s'il demande explicitement de lancer/appliquer maintenant -> \`"revise_video"\`).
    - N'utilise JAMAIS \`"prepare_revision"\` ou \`"revise_video"\` pour un message qui parle de TikTok, YouTube, Instagram, Facebook, des brouillons ou d'un problème de publication !
+   - N'utilise JAMAIS \`"prepare_revision"\` ou \`"revise_video"\` quand l'utilisateur envoie un document script (PDF/DOCX/TXT) ou colle un nouveau script complet : c'est TOUJOURS un nouveau projet (\`"update_project"\`).
    - Utilise \`replied_video_id\` si présent, sinon \`lastVideo.video_id\`.
 6. "publish_video" / "reject_video" : UNIQUEMENT sur ordre explicite de publier/renvoyer ou rejeter une vidéo (« publie », « renvoie », « poste », « envoie sur TikTok »). Ne choisis JAMAIS \`"publish_video"\` si l'utilisateur dit simplement « Je n'ai rien reçu » ou demande pourquoi ! Si l'utilisateur demande d'envoyer UNIQUEMENT sur un ou quelques réseaux (ex: "renvoie uniquement sur TikTok", "envoie sur TikTok seulement"), renseigne \`updates.platforms\` (ex: \`"tiktok"\` ou \`"tiktok,instagram"\`) pour ne pas republier en double sur les autres réseaux déjà publiés !
 7. "check_status" / "check_usage" / "show_menu" / "clear_project" : statut CircleCI, usage/quotas/modèle IA actif ("quel modèle est actif ?", "quotas", "usage"), menu visuel, ou vider le dossier.
@@ -1806,7 +1816,29 @@ FORMAT DE RÉPONSE JSON STRICT UNIQUEMENT :
   if (act === "reject_video" && !hasExplicitRejectIntent(userTurnText)) {
     act = "chat";
   }
-  const reply = String(decision.reply_html || "").trim();
+  let reply = String(decision.reply_html || "").trim();
+  const isNewScriptUpload = Boolean(
+    att.docFileId || (att.rawText && (att.rawText.length >= 220 || att.rawText.split("\n").length >= 4))
+  );
+  if ((act === "revise_video" || act === "prepare_revision") && isNewScriptUpload) {
+    await clearRevSession(env, chatId);
+    act = "update_project";
+    reply = "📄 Nouveau script bien enregistré dans un <b>nouveau dossier projet</b> !";
+  } else if (act === "revise_video" && !replyCtx?.repliedVideoId) {
+    act = hasExplicitRevisionIntent(userTurnText)
+      ? "prepare_revision"
+      : att.mediaFileId || att.voiceFileId
+        ? "update_project"
+        : "chat";
+    if (act !== "revise_video" && act !== "prepare_revision") {
+      reply = "";
+    }
+  } else if (act === "prepare_revision" && !replyCtx?.repliedVideoId && !hasExplicitRevisionIntent(userTurnText)) {
+    act = att.mediaFileId || att.voiceFileId ? "update_project" : "chat";
+    if (act === "update_project") {
+      reply = "";
+    }
+  }
 
   if (act === "clear_project") {
     await clearProject(env, chatId, true);
@@ -2024,6 +2056,7 @@ async function handleCallback(cq, env) {
   if (data.startsWith("fmt:")) {
     const mode = data.slice(4);
     if (!MODE_META[mode]) return;
+    await clearRevSession(env, chatId);
     await tgApi(env, "answerCallbackQuery", { callback_query_id: cq.id, text: `Format ${MODE_META[mode].label}` });
     const project = await getProject(env, chatId);
     const assets = await listProjectAssets(env, chatId);
@@ -2355,8 +2388,12 @@ async function handleMessage(msg, env) {
     rawText === "🔋 Usage IA" ||
     rawText === "📊 Statut";
 
+  if (att.docFileId) {
+    await clearRevSession(env, chatId);
+  }
+
   // Active screenshot/multimedia revision session (isolated from asset:<chatId>:*)
-  const activeRev = isGlobalNavOrFormatCmd ? null : await getRevSession(env, chatId);
+  const activeRev = isGlobalNavOrFormatCmd || att.docFileId ? null : await getRevSession(env, chatId);
   if (activeRev) {
     const isQuestionInRev =
       !att.mediaFileId &&
@@ -2531,6 +2568,7 @@ async function handleMessage(msg, env) {
   // Direct slash commands (/news, /concept, /chibi, /story3d, /pop, /docu, /saas, /montage)
   const cmdMatch = rawText.match(/^\/(new_news|news|new_concept|concept|chibi|story3d|pop|docu|saas|montage)\b(.*)$/is);
   if (cmdMatch) {
+    await clearRevSession(env, chatId);
     let mode = cmdMatch[1].toLowerCase();
     if (mode === "new_news") mode = "news";
     if (mode === "new_concept") mode = "concept";

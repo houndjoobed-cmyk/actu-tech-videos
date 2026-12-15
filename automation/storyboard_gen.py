@@ -149,21 +149,21 @@ Sur chaque scène `s01..sNN`, tu peux définir :
 Types disponibles pour `chibi` :
 1. `hook` (TOUJOURS en `s01`)
    data: {
-     "rail_labels": ["Étape 1", "Étape 2", "Étape 3"], // 3 mots très courts tirés du script (ex: ["Design", "Vidéo", "Ton studio"])
+     "rail_labels": ["Étape 1", "Étape 2", "Étape 3"], // 3 mots très courts tirés du script
      "chibi_pose": "",
      "hook_question": "Titre d'accroche court",
      "badge_text": "Pilule indigo ex: GRATUIT",
      "left_title": "Coût ou problème actuel",
      "left_sub": "Courte précision optionnelle",
-     "left_badge": "ex: 67 €/mois",
+     "left_badge": "ex: Coût élevé",
      "left_icon_index": 4, // index ICÔNE #... si pertinent
-     "right_title": "Solution gratuite",
+     "right_title": "Solution clé",
      "right_icon_indices": [3, 5, 6, 1], // ou "right_lines": ["✓ Point 1", "✓ Point 2", "✓ Point 3"]
-     "right_badge": "ex: 0 € / mois",
-     "old_value": 67, // entier optionnel pour compteur animé (avec "new_value" et "value_suffix")
+     "right_badge": "ex: 100 % libre",
+     "old_value": 100, // entier optionnel pour compteur animé (avec "new_value" et "value_suffix")
      "new_value": 0,
      "value_suffix": " €/mois",
-     "counter_label": "ABONNEMENT MENSUEL",
+     "counter_label": "COMPARATIF CLÉ",
      "brand_tag": "Actu Tech • Gratuit"
    }
 
@@ -171,7 +171,7 @@ Types disponibles pour `chibi` :
    data: {
      "chibi_pose": "stop",
      "rail_step": 0,
-     "struck_label": "Ce qu'on veut éviter ex: Abonnement 67 €/mois",
+     "struck_label": "Ce qu'on veut éviter ex: Abonnement mensuel",
      // Option A (focus simple avec icône ex: cadenas) :
      "icon_index": 4,
      "card_title": "Titre court du blocage ou de la limite",
@@ -186,9 +186,9 @@ Types disponibles pour `chibi` :
    data: {
      "chibi_pose": "present",
      "rail_step": 0,
-     "card_title": "Titre de section (ex: 4 alternatives gratuites)",
+     "card_title": "Titre de section (ex: Outils clés du script)",
      "items": [
-       {"title": "Photopea", "subtitle": "remplace Photoshop", "user_icon_index": 3}
+       {"title": "Outil A", "subtitle": "rôle exact du script", "user_icon_index": 3}
      ],
      // NE METS "targets" QUE si des plateformes cibles sont citées dans le script ; NE METS PAS ["Claude","ChatGPT"] !
      // NE METS "metric_label" QUE si le script parle d'une jauge/saturation (ex: charge CPU).
@@ -202,16 +202,16 @@ Types disponibles pour `chibi` :
      // Utilise "panels" (liste de 1 ou 2 objets) quand une scène présente 1 OU 2 logiciels successifs :
      "panels": [
        {
-         "title": "Photopea — Navigateur",
-         "screenshot_index": 3, // index CAPTURE #... réel !
-         "icon_index": 3,       // index ICÔNE #... réel
-         "badge_text": "Dans le navigateur • 0 €"
+         "title": "Outil 1 — Interface",
+         "screenshot_index": 1, // index CAPTURE #... réel !
+         "icon_index": 1,       // index ICÔNE #... réel
+         "badge_text": "Point fort • Gratuit"
        },
        {
-         "title": "Inkscape — Vectoriel",
-         "icon_index": 5,       // si pas de capture dédiée, affiche une belle carte vitrine avec son icône
-         "subtitle": "Logos, icônes & illustrations SVG",
-         "tags": ["SVG", "Vectoriel", "Gratuit"],
+         "title": "Outil 2 — Fonction",
+         "icon_index": 2,       // si pas de capture dédiée, affiche une belle carte vitrine avec son icône
+         "subtitle": "Description tirée du script",
+         "tags": ["Tag 1", "Tag 2", "Gratuit"],
          "badge_text": "Open source • PC & Mac"
        }
      ]
@@ -224,21 +224,21 @@ Types disponibles pour `chibi` :
      "rail_step": 3,
      "icon_index": 2,
      "card_title": "Ce qui est garanti",
-     "rows": ["PC & Mac", "Sans filigrane", "Usage professionnel"]
+     "rows": ["Point clé 1", "Point clé 2", "Point clé 3"]
    }
 
 6. `callout` (schéma flux horizontal ou conseil clé)
    data: {
      "chibi_pose": "shock",
      "rail_step": 3,
-     "card_title": "TON STUDIO COMPLET",
-     "flow_icons": [3, 5, 6, 1], // jusqu'à 4 index ICÔNE #... -> "Ton studio" -> "0 € / mois"
-     "flow_left_label": "4 logiciels pros",
-     "flow_center": "Ton studio",
-     "flow_center_sub": "Design & Vidéo",
-     "flow_result": "0 € / mois",
-     "flow_result_sub": "Pour toujours",
-     "badge_text": "Économie : 800 €/an"
+     "card_title": "SYNTHÈSE",
+     "flow_icons": [1, 2, 3, 4], // jusqu'à 4 index ICÔNE #... -> "Workflow complet" -> "Résultat"
+     "flow_left_label": "Outils du script",
+     "flow_center": "Ton workflow",
+     "flow_center_sub": "Automatisé",
+     "flow_result": "Résultat clé",
+     "flow_result_sub": "Sans limite",
+     "badge_text": "Gain majeur"
    }
 
 7. `big_stat` (1 chiffre géant animé OU tableau comparatif réel)
@@ -917,10 +917,10 @@ def generate_storyboard(
         )
         chibi_scene_rule = (
             "- Durée & Structure (6 à 12 SCÈNES `s01..sNN`) : commence par `hook`, termine par `outro`, et suis fidèlement le déroulé du script/PDF en choisissant les types exacts parmi `cards4`, `limitation`, `window`, `checklist`, `callout`, `big_stat`, `terminal`, `grid`.\n"
-            "- Si une scène mentionne deux logiciels de suite (ex: Photopea + Inkscape, ou DaVinci + Blender), utilise `type: \"window\"` avec `"
+            "- Si une scène mentionne deux outils de suite (ex: Outil A + Outil B), utilise `type: \"window\"` avec `"
             '"panels": [{...}, {...}]` pour montrer les DEUX outils dans la fenêtre macOS avec leurs vraies captures et icônes !\n'
             "- S'il y a 4 outils/éléments, mets les 4 dans `cards4.data.items` (grille 2×2). Ne force JAMAIS `targets: [\"Claude\", \"ChatGPT\"]` ni `metric_label` s'ils ne sont pas dans le sujet !\n"
-            "- Si le PDF donne des noms de prononciation phonétique (ex: `Fotopéa`), utilise TOUJOURS l'orthographe normale (`Photopea`, `DaVinci`, `Blender`) dans `display` et `tts`."
+            "- Si le PDF donne des noms de prononciation phonétique, utilise TOUJOURS l'orthographe normale officielle dans `display` et `tts`."
             if has_user_script
             else "- Structure recommandée (`s01..s08`) : `s01` `hook` (avec `hook_question`, `badge_text`, `left_title`, `right_title`, `right_lines` ou `right_icon_indices`, `old_value`, `new_value`, `counter_label`), `s02` `cards4`, `s03` `limitation`, `s04` `window`, `s05` `checklist`, `s06` `callout` ou `big_stat`, `s07` `grid` ou `terminal`, `s08` `outro` (`cta_keyword`, `dm1`, `dm2`)."
         )
@@ -929,7 +929,7 @@ def generate_storyboard(
             f"Sujet / Outil demandé : « {topic_label} ».\n"
             "CONSIGNES DU FORMAT `chibi` :\n"
             "- Tutoiement dynamique, phrases orales rapides et concrètes (8 à 24 mots par scène).\n"
-            "- DANS `display`, encadre 1 à 2 mots ou expressions clés par scène avec des accolades `{...}` (ex: `{gratuit}`, `{open source}`, `{0 €}`, `{ADOBE}`) pour faire popper les badges indigo !\n"
+            "- DANS `display`, encadre 1 à 2 mots ou expressions clés par scène avec des accolades `{...}` (ex: `{gratuit}`, `{open source}`, `{0 €}`, `{MOTCLE}`) pour faire popper les badges indigo !\n"
             f"{chibi_scene_rule}\n"
             "- Respecte STRICTEMENT les champs `data` du catalogue `chibi` ci-dessous et n'invente JAMAIS aucune donnée hors-sujet (ni Claude/ChatGPT, ni PDF, ni 84 000/80 000, ni `DOC`).\n"
             "- Varie les poses Chibi dans `data.chibi_pose` (`present`, `stop`, `magnifier`, `shock`, `wink`, `point`) et définis `s01.data.rail_labels` (3 labels courts) + `data.rail_step` (0..3)."

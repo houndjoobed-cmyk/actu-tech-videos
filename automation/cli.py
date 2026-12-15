@@ -250,7 +250,8 @@ def _notify_worker_last_video(storyboard: VideoStoryboard) -> None:
                 "mode": storyboard.mode,
                 "title": storyboard.social.title,
                 "source_brief_id": str(ctx.get("source_brief_id") or ""),
-                "assets_count": len(ctx.get("screenshots") or []) + len(ctx.get("icons") or []),
+                "assets_count": len(ctx.get("user_screenshots") or ctx.get("screenshots") or [])
+                + len(ctx.get("user_icons") or ctx.get("icons") or []),
                 "scenes_summary": scenes_summary,
             },
             timeout=15,
