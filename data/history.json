@@ -919,6 +919,34 @@
           "mode": "inbox"
         }
       }
+    },
+    {
+      "video_id": "20261215-docker-chibi",
+      "mode": "chibi",
+      "topic": "Comprendre Docker en 60 secondes",
+      "title": "Docker expliqué simplement : fini le « ça marche sur mon PC » ! 🐳 #Shorts",
+      "version": 1,
+      "status": "pending_approval",
+      "created_at": "2026-12-15T08:53:24.000Z",
+      "updated_at": "2026-12-15T08:56:30.727610+00:00",
+      "stats": {
+        "duration_sec": 43.7,
+        "size_mb": 5.27,
+        "frames": 1310,
+        "elapsed_sec": 70.8,
+        "tts_engine": "edge-tts (fr-FR-RemyMultilingualNeural)",
+        "render_engine": "html-gsap-chibi",
+        "qa_sheet_path": "/home/circleci/project/output/qa_sheet.jpg"
+      },
+      "qa": {
+        "passed": true,
+        "score": 10,
+        "auto_retried": false,
+        "auto_fixed": [],
+        "blocking": [],
+        "warnings": [],
+        "mean_volume_db": -17.3
+      }
     }
   ]
 }
