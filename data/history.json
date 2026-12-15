@@ -842,15 +842,15 @@
       "mode": "chibi",
       "topic": "Remplacer la suite Adobe gratuitement",
       "title": "Remplacer la suite Adobe gratuitement ! #Shorts",
-      "version": 2,
+      "version": 3,
       "status": "pending_approval",
       "created_at": "2026-12-14T21:34:34.767242+00:00",
-      "updated_at": "2026-12-14T21:41:54.011330+00:00",
+      "updated_at": "2026-12-15T08:38:08.316556+00:00",
       "stats": {
-        "duration_sec": 29.83,
-        "size_mb": 3.49,
-        "frames": 895,
-        "elapsed_sec": 40.9,
+        "duration_sec": 37.73,
+        "size_mb": 4.24,
+        "frames": 1131,
+        "elapsed_sec": 53.6,
         "tts_engine": "edge-tts (fr-FR-RemyMultilingualNeural)",
         "render_engine": "html-gsap-chibi",
         "qa_sheet_path": "output/qa_sheet.jpg"
@@ -861,12 +861,10 @@
         "auto_retried": false,
         "auto_fixed": [],
         "blocking": [],
-        "warnings": [
-          "La cohérence visuelle entre les scènes s01-s08 respecte parfaitement la charte graphique de la série Chibi."
-        ],
+        "warnings": [],
         "mean_volume_db": -17.3
       },
-      "last_feedback": "Tu n’as pas utilisé les capture et les icône."
+      "last_feedback": "Intégrer les captures et icônes et suivre fidèlement le script PDF joint."
     },
     {
       "video_id": "20261215-adobe-free-chibi",
