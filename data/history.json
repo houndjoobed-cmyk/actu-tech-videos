@@ -1044,6 +1044,37 @@
         ],
         "mean_volume_db": -17.3
       }
+    },
+    {
+      "video_id": "20261215-akira-takedown-cyber",
+      "mode": "news",
+      "topic": "Démantèlement du ransomware Akira par Europol",
+      "title": "Fin de partie pour le gang Akira ! 🚨 #CyberSécurité #Shorts",
+      "version": 1,
+      "status": "pending_approval",
+      "created_at": "2026-12-15T10:01:47.727177+00:00",
+      "updated_at": "2026-12-15T10:03:50.925479+00:00",
+      "stats": {
+        "duration_sec": 35.53,
+        "size_mb": 2.66,
+        "frames": 1066,
+        "elapsed_sec": 66.2,
+        "tts_engine": "edge-tts (fr-FR-HenriNeural)",
+        "render_engine": "html-gsap-news",
+        "qa_sheet_path": "/home/circleci/project/output/qa_sheet.jpg"
+      },
+      "qa": {
+        "passed": true,
+        "score": 10,
+        "auto_retried": false,
+        "auto_fixed": [
+          "s01: emphasis_word '(vide)' → 'sécurité'",
+          "s06: emphasis_word '(vide)' → 'conseil'"
+        ],
+        "blocking": [],
+        "warnings": [],
+        "mean_volume_db": -17.3
+      }
     }
   ]
 }
