@@ -1013,6 +1013,37 @@
         "warnings": [],
         "mean_volume_db": -17.3
       }
+    },
+    {
+      "video_id": "20261215-094655-sto",
+      "mode": "story3d",
+      "topic": "Que se passe-t-il si tu débranches Internet 24h",
+      "title": "Que se passe-t-il si on coupe Internet pendant 24 heures ? #Shorts",
+      "version": 1,
+      "status": "pending_approval",
+      "created_at": "2026-12-15T09:46:55.596861+00:00",
+      "updated_at": "2026-12-15T09:48:43.137027+00:00",
+      "stats": {
+        "duration_sec": 32.67,
+        "size_mb": 3.82,
+        "frames": 980,
+        "elapsed_sec": 43.4,
+        "tts_engine": "edge",
+        "render_engine": "story3d-whip",
+        "qa_sheet_path": "/home/circleci/project/output/qa_sheet.jpg"
+      },
+      "qa": {
+        "passed": true,
+        "score": 10,
+        "auto_retried": false,
+        "auto_fixed": [],
+        "blocking": [],
+        "warnings": [
+          "Toutes les scènes 3D sont très bien exécutées et parfaitement en phase avec le manifeste.",
+          "Les sous-titres dynamiques en bas d'écran sont lisibles avec un bon contraste."
+        ],
+        "mean_volume_db": -17.3
+      }
     }
   ]
 }
