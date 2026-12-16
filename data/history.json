@@ -1051,9 +1051,9 @@
       "topic": "Démantèlement du ransomware Akira par Europol",
       "title": "Fin de partie pour le gang Akira ! 🚨 #CyberSécurité #Shorts",
       "version": 1,
-      "status": "pending_approval",
+      "status": "published",
       "created_at": "2026-12-15T10:01:47.727177+00:00",
-      "updated_at": "2026-12-15T10:03:50.925479+00:00",
+      "updated_at": "2026-12-16T05:02:04.398611+00:00",
       "stats": {
         "duration_sec": 35.53,
         "size_mb": 2.66,
@@ -1074,6 +1074,30 @@
         "blocking": [],
         "warnings": [],
         "mean_volume_db": -17.3
+      },
+      "publish_results": {
+        "youtube": {
+          "status": "published",
+          "id": "fF_Pe40N3h0",
+          "url": "https://youtube.com/shorts/fF_Pe40N3h0"
+        },
+        "facebook": {
+          "status": "published",
+          "id": "1040269831798430",
+          "url": "https://www.facebook.com/reel/1040269831798430"
+        },
+        "instagram": {
+          "status": "published",
+          "id": "17896380921618013"
+        },
+        "tiktok": {
+          "status": "processing_tiktok",
+          "id": "v_inbox_file~v2.7719762355898894358",
+          "tiktok_status": "PROCESSING_UPLOAD",
+          "uploaded_bytes": 2785049,
+          "file_size": 2785049,
+          "mode": "inbox"
+        }
       }
     },
     {
