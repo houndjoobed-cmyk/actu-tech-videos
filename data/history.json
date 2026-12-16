@@ -1158,6 +1158,37 @@
         "warnings": [],
         "mean_volume_db": -17.3
       }
+    },
+    {
+      "video_id": "20261216-163316-con",
+      "mode": "concept",
+      "topic": "Le voyage d'une URL en 100ms",
+      "title": "Que se passe-t-il en 100ms quand tu tapes une URL ? #Shorts",
+      "version": 1,
+      "status": "pending_approval",
+      "created_at": "2026-12-16T16:33:16.495778+00:00",
+      "updated_at": "2026-12-16T16:36:35.565650+00:00",
+      "topic_id": "dns-https",
+      "stats": {
+        "duration_sec": 48.23,
+        "size_mb": 2.52,
+        "frames": 1447,
+        "elapsed_sec": 79.0,
+        "tts_engine": "edge-tts (fr-FR-RemyMultilingualNeural)",
+        "render_engine": "html-gsap-concept",
+        "qa_sheet_path": "/home/circleci/project/output/qa_sheet.jpg"
+      },
+      "qa": {
+        "passed": true,
+        "score": 9,
+        "auto_retried": false,
+        "auto_fixed": [],
+        "blocking": [],
+        "warnings": [
+          "s03: Légère faute d'accord dans le sous-titre bas ('chiffres compréhensible' sans 's') et emploi du terme 'résolvant' au lieu de 'résolveur' DNS."
+        ],
+        "mean_volume_db": -17.3
+      }
     }
   ]
 }
