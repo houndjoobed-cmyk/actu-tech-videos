@@ -1243,6 +1243,40 @@
           "mode": "inbox"
         }
       }
+    },
+    {
+      "video_id": "20261217-163143-con",
+      "mode": "concept",
+      "topic": "VPS, Cloud managé ou Serverless : quelle architecture choisir",
+      "title": "VPS, Cloud Managé ou Serverless : quel choix pour ton projet ? #Shorts",
+      "version": 1,
+      "status": "pending_approval",
+      "created_at": "2026-12-17T16:31:43.240801+00:00",
+      "updated_at": "2026-12-17T16:35:49.213993+00:00",
+      "topic_id": "cloud-vs-serverless",
+      "stats": {
+        "duration_sec": 38.3,
+        "size_mb": 2.32,
+        "frames": 1148,
+        "elapsed_sec": 72.5,
+        "tts_engine": "edge-tts (fr-FR-RemyMultilingualNeural)",
+        "render_engine": "html-gsap-concept",
+        "qa_sheet_path": "/home/circleci/project/output/qa_sheet.jpg"
+      },
+      "qa": {
+        "passed": true,
+        "score": 9,
+        "auto_retried": false,
+        "auto_fixed": [
+          "s06: search_query anglais/vide '' → 'CAS IDÉAL VPS QUAND CHOISIR LE'"
+        ],
+        "blocking": [],
+        "warnings": [
+          "Scène s03 : Manque un espace dans le terminal pour '0Serveurs' (devrait être '0 Serveurs').",
+          "Scène s05 : Coquille présente dans le texte de sous-titre ('me la facture' au lieu de 'mais la facture', conformément au script d'origine)."
+        ],
+        "mean_volume_db": -17.3
+      }
     }
   ]
 }
