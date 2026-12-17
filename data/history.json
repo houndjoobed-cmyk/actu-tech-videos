@@ -1189,6 +1189,36 @@
         ],
         "mean_volume_db": -17.3
       }
+    },
+    {
+      "video_id": "20261217-doj-ai-breach",
+      "mode": "news",
+      "topic": "Le Département de la Justice US piraté par IA",
+      "title": "Le Département de la Justice US piraté par une IA ! 🚨 #CyberSécurité #Shorts",
+      "version": 1,
+      "status": "pending_approval",
+      "created_at": "2026-12-17T10:00:00.000Z",
+      "updated_at": "2026-12-17T10:05:22.609556+00:00",
+      "stats": {
+        "duration_sec": 39.4,
+        "size_mb": 3.12,
+        "frames": 1181,
+        "elapsed_sec": 77.0,
+        "tts_engine": "edge-tts (fr-FR-HenriNeural)",
+        "render_engine": "html-gsap-news",
+        "qa_sheet_path": "/home/circleci/project/output/qa_sheet.jpg"
+      },
+      "qa": {
+        "passed": true,
+        "score": 10,
+        "auto_retried": false,
+        "auto_fixed": [],
+        "blocking": [],
+        "warnings": [
+          "La vidéo respecte toutes les consignes graphiques et textuelles de la charte Actu Tech."
+        ],
+        "mean_volume_db": -17.3
+      }
     }
   ]
 }
