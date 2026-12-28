@@ -1305,6 +1305,37 @@
         "warnings": [],
         "mean_volume_db": -17.3
       }
+    },
+    {
+      "video_id": "20261228-100204-mistral-breach",
+      "mode": "news",
+      "topic": "Intrusion dans les bacs à sable Vibe de Mistral AI",
+      "title": "Mistral AI piraté : des secrets et du code client exposés ! #Shorts",
+      "version": 1,
+      "status": "pending_approval",
+      "created_at": "2026-12-28T10:02:04.575274+00:00",
+      "updated_at": "2026-12-28T10:13:06.211023+00:00",
+      "stats": {
+        "duration_sec": 41.03,
+        "size_mb": 3.09,
+        "frames": 1231,
+        "elapsed_sec": 50.5,
+        "tts_engine": "edge-tts (fr-FR-HenriNeural)",
+        "render_engine": "html-gsap-news",
+        "qa_sheet_path": "/home/circleci/project/output/qa_sheet.jpg"
+      },
+      "qa": {
+        "passed": true,
+        "score": 10,
+        "auto_retried": true,
+        "auto_fixed": [
+          "s01: emphasis_word '(vide)' → 'cybersécurité'",
+          "s06: emphasis_word '(vide)' → 'recommandation'"
+        ],
+        "blocking": [],
+        "warnings": [],
+        "mean_volume_db": -17.3
+      }
     }
   ]
 }
