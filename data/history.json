@@ -1495,6 +1495,38 @@
         "warnings": [],
         "mean_volume_db": -17.3
       }
+    },
+    {
+      "video_id": "20261231-143000-new",
+      "mode": "news",
+      "topic": "NSA et NIST alertent sur des failles crypto découvertes par l'IA",
+      "title": "L'IA menace le chiffrement web : la NSA et le NIST alertent ! #Shorts",
+      "version": 1,
+      "status": "pending_approval",
+      "created_at": "2026-12-31T14:30:00+00:00",
+      "updated_at": "2026-12-31T10:05:17.520238+00:00",
+      "stats": {
+        "duration_sec": 45.07,
+        "size_mb": 3.37,
+        "frames": 1351,
+        "elapsed_sec": 80.3,
+        "tts_engine": "edge-tts (fr-FR-HenriNeural)",
+        "render_engine": "html-gsap-news",
+        "qa_sheet_path": "/home/circleci/project/output/qa_sheet.jpg"
+      },
+      "qa": {
+        "passed": true,
+        "score": 9,
+        "auto_retried": false,
+        "auto_fixed": [],
+        "blocking": [],
+        "warnings": [
+          "s01 : Présence de texte d'arrière-plan résiduel (« fccygrarap... ») en haut à gauche.",
+          "s02 : Légère coquille d'artefact IA (« AVERTISSMEIMET ») sur le petit sticker au bas du cadre photo.",
+          "s03 : Le kicker et le titre principal ont le même libellé (« FAIBLESSES CONFIRMÉES »)."
+        ],
+        "mean_volume_db": -17.3
+      }
     }
   ]
 }
