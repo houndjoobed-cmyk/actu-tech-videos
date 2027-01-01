@@ -1560,6 +1560,34 @@
         ],
         "mean_volume_db": -17.3
       }
+    },
+    {
+      "video_id": "20270101-100149-new",
+      "mode": "news",
+      "topic": "Incident de sécurité chez Zapier et clés API",
+      "title": "Zapier piraté : vos clés API et jetons d'accès menacés ! #Shorts",
+      "version": 1,
+      "status": "pending_approval",
+      "created_at": "2027-01-01T10:01:49.866580+00:00",
+      "updated_at": "2027-01-01T10:03:38.214224+00:00",
+      "stats": {
+        "duration_sec": 39.93,
+        "size_mb": 2.92,
+        "frames": 1197,
+        "elapsed_sec": 68.0,
+        "tts_engine": "edge-tts (fr-FR-HenriNeural)",
+        "render_engine": "html-gsap-news",
+        "qa_sheet_path": "/home/circleci/project/output/qa_sheet.jpg"
+      },
+      "qa": {
+        "passed": true,
+        "score": 10,
+        "auto_retried": false,
+        "auto_fixed": [],
+        "blocking": [],
+        "warnings": [],
+        "mean_volume_db": -17.3
+      }
     }
   ]
 }
