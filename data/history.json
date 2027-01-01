@@ -1588,6 +1588,35 @@
         "warnings": [],
         "mean_volume_db": -17.3
       }
+    },
+    {
+      "video_id": "20270101-170000-llm-tokens",
+      "mode": "concept",
+      "topic": "Tokens et fenêtre de contexte des LLM",
+      "title": "C'est quoi un Token et la Fenêtre de Contexte d'un LLM ? #Shorts",
+      "version": 1,
+      "status": "pending_approval",
+      "created_at": "2027-01-01T17:00:00.000000+00:00",
+      "updated_at": "2027-01-01T16:34:53.918614+00:00",
+      "topic_id": "tokens-context-window",
+      "stats": {
+        "duration_sec": 37.33,
+        "size_mb": 2.14,
+        "frames": 1120,
+        "elapsed_sec": 66.0,
+        "tts_engine": "edge-tts (fr-FR-RemyMultilingualNeural)",
+        "render_engine": "html-gsap-concept",
+        "qa_sheet_path": "/home/circleci/project/output/qa_sheet.jpg"
+      },
+      "qa": {
+        "passed": true,
+        "score": 10,
+        "auto_retried": false,
+        "auto_fixed": [],
+        "blocking": [],
+        "warnings": [],
+        "mean_volume_db": -17.3
+      }
     }
   ]
 }
