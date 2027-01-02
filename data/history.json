@@ -1617,6 +1617,34 @@
         "warnings": [],
         "mean_volume_db": -17.3
       }
+    },
+    {
+      "video_id": "20270102-0916-ios-d0wnp0ur",
+      "mode": "news",
+      "topic": "Faille critique d0wnp0ur sur iOS 27",
+      "title": "Alerte iOS 27 : le kit d'exploitation d0wnp0ur attaque vos iPhone ! 🚨 #Shorts",
+      "version": 1,
+      "status": "pending_approval",
+      "created_at": "2027-01-02T14:30:00.000Z",
+      "updated_at": "2027-01-02T10:09:09.563423+00:00",
+      "stats": {
+        "duration_sec": 36.57,
+        "size_mb": 2.47,
+        "frames": 1096,
+        "elapsed_sec": 45.6,
+        "tts_engine": "edge-tts (fr-FR-HenriNeural)",
+        "render_engine": "html-gsap-news",
+        "qa_sheet_path": "/home/circleci/project/output/qa_sheet.jpg"
+      },
+      "qa": {
+        "passed": true,
+        "score": 10,
+        "auto_retried": true,
+        "auto_fixed": [],
+        "blocking": [],
+        "warnings": [],
+        "mean_volume_db": -17.3
+      }
     }
   ]
 }
